@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "foldguard"
-version = "0.1.0"
-description = "CPU-only input preflight validator and numerical/version-regression diff harness for biomolecular folding and protein-design models."
+version = "0.2.0"
+description = "CPU-only input preflight validator, numerical/version-regression diff harness, and hash-based run receipts for biomolecular folding and protein-design models."
 readme = "README.md"
 requires-python = ">=3.10"
 license = "MIT"
@@ -24,6 +24,9 @@ foldguard = "foldguard.cli:main"
 
 [tool.setuptools.packages.find]
 include = ["foldguard*"]
+
+[tool.setuptools.package-data]
+"foldguard.schemas" = ["*.json"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

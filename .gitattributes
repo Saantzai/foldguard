@@ -1,0 +1,5 @@
+# Keep example inputs, structures, and bundled JSON schemas byte-identical across OSes.
+# Prevents Git CRLF conversion on Windows from altering SHA-256 receipt hashes.
+examples/** -text
+foldguard/schemas/** -text
+tests/fixtures/** -text

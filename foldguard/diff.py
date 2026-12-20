@@ -394,7 +394,7 @@ def _diff_pae(
                 model="af3",
                 location="$.pae",
                 message=(
-                    f"PAE middle-compression detected (AF3 3.0.1->3.0.4 signature): "
+                    f"PAE middle-compression detected (AF3 3.0.1->3.0.4 pattern): "
                     f"p10 rose {stats_a['p10']:.2f}->{stats_b['p10']:.2f}, "
                     f"p90 fell {stats_a['p90']:.2f}->{stats_b['p90']:.2f}, "
                     f"IQR shrank {iqr_shrink_ratio * 100:.1f}% ({iqr_a:.2f}->{iqr_b:.2f})."

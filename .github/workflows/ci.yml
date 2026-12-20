@@ -32,13 +32,28 @@ jobs:
       - name: Run full pytest suite
         run: pytest -v
 
-      - name: Live CLI smoke checks (real public fixtures + synthetic error exit)
+      - name: Live CLI smoke checks (preflight, diff, seal, verify 0/1/2/3/4, badge)
         shell: python
         run: |
+          import json
           import subprocess
           import sys
+          import tempfile
+          from pathlib import Path
 
-          checks = [
+          def run_expect(cmd, expected_rc):
+              proc = subprocess.run(cmd, capture_output=True, text=True, check=False)
+              if proc.returncode != expected_rc:
+                  print(
+                      f"FAILED: {cmd} returned {proc.returncode}, expected {expected_rc}\n"
+                      f"STDOUT:\n{proc.stdout}\nSTDERR:\n{proc.stderr}",
+                      file=sys.stderr,
+                  )
+                  sys.exit(1)
+              return proc
+
+          # 1. Existing preflight & diff smoke checks
+          base_checks = [
               (["foldguard", "preflight", "examples/real/af3_kras_g12c_sotorasib.json"], 0),
               (["foldguard", "preflight", "examples/real/boltz2_affinity.yaml"], 0),
               (["foldguard", "preflight", "examples/real/boltz2_prot.fasta", "--no-path-check"], 0),
@@ -48,9 +63,101 @@ jobs:
               (["foldguard", "preflight", "examples/synthetic/af3_broken.json"], 1),
               (["foldguard", "diff", "examples/synthetic/run_a_af3_301.json", "examples/synthetic/run_b_af3_304.json"], 1),
           ]
-          for cmd, expected_rc in checks:
-              proc = subprocess.run(cmd, check=False)
-              if proc.returncode != expected_rc:
-                  print(f"FAILED: {cmd} returned {proc.returncode}, expected {expected_rc}", file=sys.stderr)
-                  sys.exit(1)
-          print(f"All {len(checks)} cross-platform CLI smoke checks passed.")
+          for cmd, expected_rc in base_checks:
+              run_expect(cmd, expected_rc)
+
+          # 2. Receipt seal, verify (exits 0, 1, 2, 3, 4), and badge smoke checks
+          with tempfile.TemporaryDirectory() as td:
+              tmp = Path(td)
+              ok_receipt = tmp / "ok_receipt.json"
+              bad_receipt = tmp / "bad_receipt.json"
+              tampered_receipt = tmp / "tampered_receipt.json"
+              broken_schema_receipt = tmp / "broken_schema.json"
+
+              # Seal clean AF3 input (exit 0)
+              run_expect(
+                  [
+                      "foldguard", "seal",
+                      "--input", "examples/real/af3_kras_g12c_sotorasib.json",
+                      "--sealed-at", "2026-12-20T00:00:00Z",
+                      "--out", str(ok_receipt),
+                  ],
+                  0,
+              )
+
+              # Verify exit 0: VERIFIED
+              p0 = run_expect(
+                  ["foldguard", "verify", str(ok_receipt), "--input", "examples/real/af3_kras_g12c_sotorasib.json"],
+                  0,
+              )
+              assert p0.stdout.startswith("VERIFIED"), p0.stdout
+
+              # Verify exit 4: INTACT_UNCHECKED (no artifacts passed; must not print VERIFIED)
+              p4 = run_expect(["foldguard", "verify", str(ok_receipt)], 4)
+              assert p4.stdout.startswith("INTACT_UNCHECKED"), p4.stdout
+              assert "VERIFIED" not in p4.stdout.upper(), p4.stdout
+
+              # Verify exit 1: MISMATCH (tampered receipt without updating receipt_hash)
+              data = json.loads(ok_receipt.read_text(encoding="utf-8"))
+              data["run_metadata"]["model_version"] = "tampered"
+              tampered_receipt.write_text(json.dumps(data, indent=2), encoding="utf-8")
+              p1 = run_expect(
+                  ["foldguard", "verify", str(tampered_receipt), "--input", "examples/real/af3_kras_g12c_sotorasib.json"],
+                  1,
+              )
+              assert p1.stdout.startswith("MISMATCH"), p1.stdout
+
+              # Verify exit 2: INCOMPLETE (missing required metadata under --require-meta & invalid schema)
+              p2_meta = run_expect(
+                  [
+                      "foldguard", "verify", str(ok_receipt),
+                      "--input", "examples/real/af3_kras_g12c_sotorasib.json",
+                      "--require-meta",
+                  ],
+                  2,
+              )
+              assert p2_meta.stdout.startswith("INCOMPLETE"), p2_meta.stdout
+
+              broken_schema_receipt.write_text('{"receipt_version": 1}\n', encoding="utf-8")
+              p2_schema = run_expect(["foldguard", "verify", str(broken_schema_receipt)], 2)
+              assert p2_schema.stdout.startswith("INCOMPLETE"), p2_schema.stdout
+
+              # Seal broken AF3 input (exit 1) -> Verify exit 3: INTACT_WITH_FINDINGS
+              run_expect(
+                  [
+                      "foldguard", "seal",
+                      "--input", "examples/synthetic/af3_broken.json",
+                      "--sealed-at", "2026-12-20T00:00:00Z",
+                      "--out", str(bad_receipt),
+                  ],
+                  1,
+              )
+              p3 = run_expect(
+                  ["foldguard", "verify", str(bad_receipt), "--input", "examples/synthetic/af3_broken.json"],
+                  3,
+              )
+              assert p3.stdout.startswith("INTACT_WITH_FINDINGS"), p3.stdout
+
+              # Badge smoke checks (md & json, exit 0)
+              b_md = run_expect(
+                  [
+                      "foldguard", "badge", str(ok_receipt),
+                      "--input", "examples/real/af3_kras_g12c_sotorasib.json",
+                      "--format", "md",
+                  ],
+                  0,
+              )
+              assert "VERIFIED" in b_md.stdout and "img.shields.io" in b_md.stdout, b_md.stdout
+
+              b_json = run_expect(
+                  [
+                      "foldguard", "badge", str(bad_receipt),
+                      "--input", "examples/synthetic/af3_broken.json",
+                      "--format", "json",
+                  ],
+                  0,
+              )
+              parsed_badge = json.loads(b_json.stdout)
+              assert parsed_badge["status"] == "INTACT_WITH_FINDINGS", parsed_badge
+
+          print("All cross-platform preflight, diff, seal, verify (0/1/2/3/4), and badge smoke checks passed.")

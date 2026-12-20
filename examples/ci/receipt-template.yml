@@ -1,0 +1,77 @@
+# Example GitHub Actions template for labs adopting FoldGuard run receipts.
+# Copy this file to .github/workflows/foldguard-receipt.yml in your own repository
+# and update INPUT_FILE, OUTPUT_FILE, and RUN_META_FILE to match your pipeline.
+# (Kept under examples/ci/ so GitHub Actions does not run it inside Saantzai/foldguard.)
+
+name: FoldGuard Run Receipt
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+
+jobs:
+  seal-and-verify:
+    name: Seal and verify run receipt (CPU-only)
+    runs-on: ubuntu-latest
+
+    env:
+      INPUT_FILE: inputs/complex.json
+      OUTPUT_FILE: outputs/prediction.cif
+      RUN_META_FILE: inputs/run_meta.json
+      RECEIPT_FILE: receipt.json
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install FoldGuard (CPU-only)
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install "git+https://github.com/Saantzai/foldguard.git"
+
+      - name: Seal input, output, and run metadata into receipt.json
+        run: |
+          foldguard seal \
+            --input "$INPUT_FILE" \
+            --output "$OUTPUT_FILE" \
+            --run-meta "$RUN_META_FILE" \
+            --out "$RECEIPT_FILE"
+
+      - name: Verify receipt and enforce declared run metadata
+        run: |
+          foldguard verify "$RECEIPT_FILE" \
+            --input "$INPUT_FILE" \
+            --output "$OUTPUT_FILE" \
+            --run-meta "$RUN_META_FILE" \
+            --require-meta
+
+      - name: Record static badge and receipt_hash in GitHub step summary
+        run: |
+          BADGE_MD=$(foldguard badge "$RECEIPT_FILE" \
+            --input "$INPUT_FILE" \
+            --output "$OUTPUT_FILE" \
+            --run-meta "$RUN_META_FILE" \
+            --require-meta \
+            --format md)
+          RECEIPT_HASH=$(python -c "import json; print(json.load(open('$RECEIPT_FILE', encoding='utf-8'))['receipt_hash'])")
+          {
+            echo "### FoldGuard Run Receipt"
+            echo ""
+            echo "$BADGE_MD"
+            echo ""
+            echo "- \`receipt_hash\`: \`$RECEIPT_HASH\`"
+            echo "- Store this hash in a commit message, tag, or release note for tamper evidence."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload receipt.json artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: foldguard-receipt
+          path: ${{ env.RECEIPT_FILE }}
+          if-no-files-found: error

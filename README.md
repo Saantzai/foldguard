@@ -133,6 +133,57 @@ Metrics:
 
 ---
 
+## Hash-Based Run Receipts (`seal` -> `verify` -> `badge`)
+
+FoldGuard v0.2.0 adds offline SHA-256 run receipts: hash your raw input/output/metadata bytes alongside every preflight rule status, verify integrity across Linux and Windows, and emit a static status badge. See [`examples/ci/receipt-template.yml`](examples/ci/receipt-template.yml) for a drop-in GitHub Actions workflow template for other labs.
+
+### 60-Second Receipt Demo (Deterministic with `--sealed-at`)
+
+```bash
+# 1. Seal an official AF3 input with a fixed UTC timestamp (exit 0)
+foldguard seal \
+  --input examples/real/af3_kras_g12c_sotorasib.json \
+  --sealed-at 2026-12-20T00:00:00Z \
+  --out receipt.json
+
+# 2. Verify receipt schema, receipt_hash, and raw input bytes (exit 0: VERIFIED)
+foldguard verify receipt.json --input examples/real/af3_kras_g12c_sotorasib.json
+
+# 3. Emit a static shields.io Markdown badge (offline, exit 0)
+foldguard badge receipt.json --input examples/real/af3_kras_g12c_sotorasib.json --format md
+```
+
+Exact sample output (captured on Linux / Python 3.12.16; `input_sha256` is identical across all OSes, while `receipt_hash` also hashes the informational `environment` block):
+
+```text
+$ foldguard seal --input examples/real/af3_kras_g12c_sotorasib.json --sealed-at 2026-12-20T00:00:00Z --out receipt.json
+SEALED | Preflight: PASS | Model: af3 | Receipt: receipt.json
+  receipt_hash : 8e519f295732db6cadac5634ee37142b184a98dea94ec3d90440f84594879944
+  rules        : pass=3 warn=0 fail=0 not_checked=1 not_applicable=18
+  input_sha256 : f0715064526e1444e2de8b2ecd8ef34f419841d44979348457ba0ad7a371ec7b (examples/real/af3_kras_g12c_sotorasib.json)
+
+$ foldguard verify receipt.json --input examples/real/af3_kras_g12c_sotorasib.json
+VERIFIED | fail=0 warn=0 | receipt=receipt.json
+  - receipt_hash intact: 8e519f295732db6cadac5634ee37142b184a98dea94ec3d90440f84594879944
+  - artifact input match: f0715064526e1444e2de8b2ecd8ef34f419841d44979348457ba0ad7a371ec7b (728 bytes)
+
+$ foldguard badge receipt.json --input examples/real/af3_kras_g12c_sotorasib.json --format md
+![FoldGuard: VERIFIED (0 fail, 0 warn)](https://img.shields.io/badge/FoldGuard-VERIFIED%20%280%20fail%2C%200%20warn%29-brightgreen)
+```
+
+> **Note:** `FG-PRE-AF3-004` is `NOT_CHECKED` on raw AF3 input JSON; runtime provenance is only covered when sealing a run manifest.
+
+### What a receipt does NOT prove
+
+- **Not a public-key cryptographic proof:** A receipt is a SHA-256 hash manifest, **not** an asymmetric-key cryptographic attestation. The Python standard library provides no public-key cryptography, so anyone holding the files can produce a valid `receipt_hash`. `receipt_hash` detects accidental corruption and careless edits, **not** deliberate forgery.
+- **Requires tamper-evident storage for `receipt_hash`:** A receipt is only trustworthy if its `receipt_hash` is recorded in a tamper-evident place (a git commit, release tag, CI log, or published checksum).
+- **Not scientific validity or model accuracy:** Passing `verify` says nothing about whether a folded structure or affinity estimate is biologically right.
+- **Not reproducibility of results:** Hashing inputs/outputs does not eliminate upstream GPU/XLA/CUDA non-determinism.
+- **Not truthfulness of declared metadata:** Values copied from `--run-meta` (`model_version`, `weights_sha256`, `seed`, `flags`) are self-declared; FoldGuard never verifies that a GPU run actually used those values.
+- **What it DOES prove:** Only that the passed artifact files match their recorded SHA-256 byte hashes and that the recorded receipt content has not changed since sealing.
+
+---
+
 ## CLI Reference & Exit Codes
 
 ```text
@@ -143,13 +194,44 @@ foldguard preflight <input_file>
 foldguard diff <run_a_output> <run_b_output>
   [--tol <float>] [--mode auto|coord|pae|rank|emb|seq|sanity|meta]
   [--format table|json|md|html] [--out <path>] [--strict]
+
+foldguard seal --input <file> [--output <file>] [--run-meta <file>]
+  [--model auto|af3|boltz2|chai|openfold3|ligandmpnn|bindcraft|evo2]
+  [--no-path-check] [--sealed-at <ISO-8601 UTC>] --out <receipt.json>
+
+foldguard verify <receipt.json>
+  [--input <file>] [--output <file>] [--run-meta <file>]
+  [--strict] [--require-meta]
+
+foldguard badge <receipt.json>
+  [--input <file>] [--output <file>] [--run-meta <file>]
+  [--strict] [--require-meta] [--format md|json]
 ```
+
+### Exit Codes: `preflight`, `diff`, `seal`
 
 | Exit Code | Meaning |
 | :---: | --- |
-| `0` | Pass - zero `ERROR` findings (and zero `WARN` when `--strict` is set) |
-| `1` | Fail - one or more `ERROR` findings (or `WARN` when `--strict` is set) |
-| `2` | Usage / I/O / parse error (missing file, invalid syntax, ambiguous `--model`) |
+| `0` | Pass - zero `ERROR`/`FAIL` findings (and zero `WARN` under `--strict` for `preflight`/`diff`); for `seal`, receipt written with no `FAIL` |
+| `1` | Fail - one or more `ERROR`/`FAIL` findings (or `WARN` under `--strict`); for `seal`, receipt is still written recording all `FAIL` findings honestly |
+| `2` | Usage / I/O / parse error (missing file, invalid syntax, ambiguous `--model`); for `seal`, no receipt written |
+
+### Exit Codes: `verify` (Precedence: `2 > 1 > 3 > 4 > 0`)
+
+| Exit Code | Status Word | Meaning |
+| :---: | --- | --- |
+| `0` | `VERIFIED` | Schema valid, `receipt_hash` matches, at least one artifact file passed and all passed files match, no `FAIL` (and no `WARN` under `--strict`) |
+| `1` | `MISMATCH` | `receipt_hash` is invalid, or any passed artifact file's SHA-256 differs (or was `null` in the receipt) |
+| `2` | `INCOMPLETE` | Receipt missing/unreadable/invalid JSON, schema invalid, passed artifact file not found, or under `--require-meta` any of `model_version` / `weights_sha256` / `seed` is `NOT_DECLARED` |
+| `3` | `INTACT_WITH_FINDINGS` | Schema and hashes are intact, but the receipt records `FAIL` (or `WARN` under `--strict`) |
+| `4` | `INTACT_UNCHECKED` | Schema and `receipt_hash` are valid, but no artifact file was passed so no file hashes were checked (never prints `VERIFIED`) |
+
+### Exit Codes: `badge`
+
+| Exit Code | Meaning |
+| :---: | --- |
+| `0` | Badge rendered in `md` or `json` for any of the 5 `verify` statuses (`fail` and `warn` are per-rule counts) |
+| `2` | CLI usage error (invalid flags or missing required positional `<receipt.json>`) |
 
 ---
 

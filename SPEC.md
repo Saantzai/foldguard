@@ -1,8 +1,8 @@
-# FoldGuard — Minimal Engineering Specification (`SPEC.md`)
+# FoldGuard - Engineering Specification (`SPEC.md`)
 
-**FoldGuard** is an open-source, CPU-only Python 3.10+ CLI that catches biomolecular folding and protein-design input traps before GPU allocation (`foldguard preflight`) and detects numerical, structural, PAE, embedding, sequence, and version-regression drift across runs (`foldguard diff`).
+**FoldGuard** (`v0.2.0`) is an open-source, CPU-only Python 3.10+ CLI that catches biomolecular folding and protein-design input traps before GPU allocation (`foldguard preflight`), detects numerical, structural, PAE, embedding, sequence, and version-regression drift across runs (`foldguard diff`), and seals/verifies SHA-256 run receipts (`foldguard seal`, `foldguard verify`, `foldguard badge`).
 
-Every rule maps 1-to-1 to verified `GAP-001` evidence documented in [RULES.md](RULES.md).
+Every rule maps 1-to-1 to primary-source evidence documented in [RULES.md](RULES.md).
 
 ---
 
@@ -12,41 +12,45 @@ Every rule maps 1-to-1 to verified `GAP-001` evidence documented in [RULES.md](R
 | --- | --- |
 | **Target Environment** | Windows 11 (8 GB RAM, CPU-only), Linux, macOS |
 | **Python & Runtime Deps** | Python `>=3.10`; stdlib + `pyyaml`, `jsonschema` only (dev: `pytest`). Zero PyTorch, JAX, NumPy, RDKit, Docker, GPU drivers, or network calls. |
-| **Performance Budget** | Single CLI run `<1 s`; full `pytest` suite `<5 s`; peak memory `<200 MB` RAM. |
-| **Cross-Platform Safety** | All file paths use `pathlib.Path`; all file I/O specifies `encoding="utf-8"`; default terminal table uses ASCII borders (Windows `cp1252`/PowerShell safe). |
-| **Repository Tightness** | **10 core files** (8 Python modules + `pyproject.toml` + `README.md`), plus compact `examples/` and `tests/` directories. |
+| **Performance Budget** | Single CLI run `<1 s`; full `pytest` suite `<2 s`; peak memory `<200 MB` RAM. |
+| **Cross-Platform Safety** | All file paths use `pathlib.Path`; text I/O uses `encoding="utf-8"`; artifact hashing reads raw bytes (`"rb"`); all CLI output is pure ASCII (`cp1252`-safe); `.gitattributes` enforces `-text` on `examples/**` and `foldguard/schemas/**`. |
 
 ---
 
-## 2. Exact Repository Layout
+## 2. Repository Layout (`v0.2.0`)
 
 ```text
 foldguard/
-├── RULES.md                     # Phase 1: 15/15 GAP-001 evidence-to-rule traceability
-├── SPEC.md                      # Phase 2: This engineering specification
-├── pyproject.toml               # Core file 1: package metadata, deps, `foldguard` CLI script
-├── README.md                    # Core file 2: 60-sec quickstart, real CLI output, citations, non-goals
+├── .gitattributes                # Enforces -text on examples/** and schemas/** for byte-identical OS checkouts
+├── .github/workflows/ci.yml      # ubuntu-latest + windows-latest x Python 3.10/3.12 CI matrix
+├── RULES.md                      # Evidence-to-rule traceability (Hard Errors vs Advisory Warnings)
+├── SPEC.md                       # This engineering specification
+├── pyproject.toml                # Package metadata (v0.2.0), deps, schema package-data, `foldguard` script
+├── README.md                     # Quickstart, captured demos, receipts, exit codes, honest limitations
 ├── foldguard/
-│   ├── __init__.py              # Core file 3: package version & public API exports
-│   ├── models.py                # Core file 4: Finding, Severity, Report, DiffMetric & rule registry
-│   ├── parsers.py               # Core file 5: JSON, YAML, FASTA, CSV/TSV, PDB & mmCIF Cα parsers
-│   ├── math_utils.py            # Core file 6: pure-Python Kabsch RMSD (4x4 Jacobi), quantiles, Pearson/Spearman, cosine
-│   ├── preflight.py             # Core file 7: auto-detection & all FG-PRE-* deterministic checks
-│   ├── diff.py                  # Core file 8: auto-detection & all FG-DIFF-* numerical/metadata regression checks
-│   ├── render.py                # Core file 9: table (ASCII), json, md, and standalone html report renderers
-│   └── cli.py                   # Core file 10: 2-command argparse CLI & deterministic exit codes
-├── examples/                    # Ready-to-run demo fixtures (<1s total)
-│   ├── af3_valid.json           # Clean AF3 input (passes preflight, exit 0)
-│   ├── af3_broken.json          # Broken AF3 input (triggers FG-PRE-AF3-001/002/003, exit 1)
-│   ├── ligandmpnn_trap.yaml     # ProteinMPNN + per-residue bias trap (triggers FG-PRE-MPNN-001)
-│   ├── run_a_af3_301.json       # AF3 3.0.1 PAE + metadata baseline
-│   ├── run_b_af3_304.json       # AF3 3.0.4 compressed PAE + version drift (triggers FG-DIFF-PAE-001 & META-001)
-│   ├── run_a_ca.pdb             # Baseline Cα structure
-│   └── run_b_ca.pdb             # Drifted Cα structure (triggers FG-DIFF-COORD-001)
+│   ├── __init__.py               # Package version (`0.2.0`) & public API exports
+│   ├── models.py                 # Finding, Severity, Report, DiffMetric & RULE_REGISTRY (22 rules)
+│   ├── parsers.py                # JSON, YAML, FASTA, CSV/TSV, PDB & mmCIF C-alpha parsers (altloc + icode safe)
+│   ├── math_utils.py             # Pure-Python Kabsch RMSD (4x4 Jacobi), quantiles, Pearson/Spearman, cosine
+│   ├── preflight.py              # Auto-detection & all FG-PRE-* deterministic checks
+│   ├── diff.py                   # Auto-detection & all FG-DIFF-* numerical/metadata regression checks
+│   ├── render.py                 # table (ASCII), json, md, and standalone html report renderers
+│   ├── seal.py                   # `foldguard seal`: raw-byte SHA-256 hashing & canonical receipt_v1 writer
+│   ├── verify.py                 # `foldguard verify`: Draft 2020-12 schema, receipt_hash & artifact checker
+│   ├── badge.py                  # `foldguard badge`: offline shields.io static badge generator
+│   ├── cli.py                    # 5-command argparse CLI (`preflight`, `diff`, `seal`, `verify`, `badge`)
+│   └── schemas/
+│       ├── __init__.py           # Package marker for importlib.resources
+│       └── receipt_v1.json       # Bundled Draft 2020-12 JSON Schema (`urn:foldguard:receipt:v1`)
+├── examples/
+│   ├── real/                     # Unedited public AF3, Boltz-2, and RCSB PDB/mmCIF files + SOURCES.md
+│   ├── synthetic/                # Hand-crafted negative unit fixtures + README.md
+│   └── ci/receipt-template.yml   # Copy-paste GitHub Actions template for labs adopting run receipts
 └── tests/
-    ├── test_preflight.py        # Unit tests covering every FG-PRE-* rule (pass + fail)
-    ├── test_diff.py             # Unit tests covering every FG-DIFF-* rule + Kabsch invariance checks
-    └── test_cli.py              # Subprocess/CLI tests covering exit codes, formats, --out, Windows paths
+    ├── test_preflight.py         # Unit tests covering all FG-PRE-* rules
+    ├── test_diff.py              # Unit tests covering all FG-DIFF-* rules & structural edge cases
+    ├── test_cli.py               # End-to-end CLI tests covering real/synthetic fixtures & cp1252 safety
+    └── test_seal_verify.py       # Receipt seal, verify (0/1/2/3/4), badge, canonicalisation & trust-limit tests
 ```
 
 ---
@@ -199,5 +203,56 @@ When `--out <path>` is provided, writes the formatted report with `UTF-8` encodi
    - Unit tests for all 8 `FG-DIFF-*` rules (`COORD-001`, `META-001`, `PAE-001`, `RANK-001`, `RANK-002`, `EMB-001`, `SEQ-001`, `SANITY-001`).
    - Mathematical verification of pure-Python Kabsch RMSD: rigid 3D rotation + translation yields RMSD `< 1e-9` Å; known coordinate perturbation matches analytical RMSD within `1e-6` Å; mmCIF and PDB parsers yield identical coordinates on equivalent structures.
 3. **`tests/test_cli.py`:**
-   - End-to-end tests invoking `foldguard preflight` and `foldguard diff` on all `examples/` fixtures.
-   - Verifies exit codes (`0`, `1`, `2`), `--strict`, `--tol`, all 4 output formats (`table`, `json`, `md`, `html`), `--out` file creation, and runtime `<5 s`.
+   - End-to-end tests invoking `foldguard preflight` and `foldguard diff` on all `examples/real/` and `examples/synthetic/` fixtures.
+   - Verifies exit codes (`0`, `1`, `2`), `--strict`, `--tol`, all 4 output formats (`table`, `json`, `md`, `html`), `--out`, and Windows `cp1252` stdout safety.
+4. **`tests/test_seal_verify.py`:**
+   - Verifies `seal`, `verify` (all 5 exit codes `0`/`1`/`2`/`3`/`4` and precedence), `badge` (`md`/`json`), canonical hashing, pretty-printed byte determinism, forgery-limit behaviour, and forbidden-word compliance.
+
+---
+
+## 9. Hash-Based Run Receipts (`seal`, `verify`, `badge` - `v0.2.0`)
+
+### 9.1 Receipt Schema (`foldguard/schemas/receipt_v1.json`)
+
+- **Schema ID:** `urn:foldguard:receipt:v1` (JSON Schema Draft 2020-12, validated offline via `jsonschema.Draft202012Validator` with zero remote reference resolution).
+- **Top-level required keys (`additionalProperties: false`):**
+  - `receipt_version`: constant integer `1`.
+  - `model`: resolved model key (`af3`, `boltz2`, `chai`, `openfold3`, `bindcraft`, `ligandmpnn`, `evo2`).
+  - `artifacts`: `{input: Artifact, output: Artifact | null, run_meta: Artifact | null}` where each `Artifact` records `{relpath, basename, sha256, size_bytes}`.
+    - `relpath` must be a relative POSIX path with no leading `/`, no Windows drive letter (`^[A-Za-z]:`), no backslashes, and no `..` segment (`(^|/)\.\.(/|$)`). If a file lies outside CWD, `seal` falls back to `basename`.
+    - `sha256` is computed over raw file bytes (`open(path, "rb")`) without text decoding.
+  - `preflight`: `{status, no_path_check, summary, rules, findings}`.
+    - `rules` contains **every** `rule_id` in `RULE_REGISTRY` with exactly one status: `PASS`, `WARN`, `FAIL`, `NOT_CHECKED`, or `NOT_APPLICABLE`.
+    - All 9 `FG-DIFF-*` rules and all `FG-PRE-*` rules belonging to other models are `NOT_APPLICABLE`.
+    - Path-checking rules skipped under `--no-path-check` and conditional manifest/format rules not reached by the input (such as `FG-PRE-AF3-004` on raw AF3 input JSON) are `NOT_CHECKED`.
+  - `run_metadata`: `{model_version, weights_sha256, seed, flags}` copied verbatim from `--run-meta`; any undeclared key is `"NOT_DECLARED"` (never guessed or inferred).
+  - `environment`: `{foldguard_version, python_version, os, sealed_at_utc}` (informational only; never compared against the verifying machine; `--sealed-at` overrides `sealed_at_utc`).
+  - `receipt_hash`: 64-char lowercase hex SHA-256 digest.
+
+### 9.2 Canonicalisation & Byte-Identical Formatting
+
+1. **Hash computation:** Remove `receipt_hash` from the parsed receipt object, serialize to compact canonical JSON UTF-8 bytes via `json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=True).encode("utf-8")`, and take `hashlib.sha256(...).hexdigest()`.
+2. **Disk formatting:** Write pretty-printed, sorted, ASCII JSON with exactly one trailing LF (`\n`): `json.dumps(receipt, indent=2, sort_keys=True, ensure_ascii=True) + "\n"`, written as UTF-8 bytes so two `seal` runs with the same `--sealed-at` produce byte-identical files on Linux and Windows.
+3. **Verification:** `foldguard verify` re-parses the receipt JSON and re-canonicalises without `receipt_hash`, so formatting/whitespace never alters hash verification.
+
+### 9.3 Exit Codes & Precedence
+
+- **`foldguard seal`:** `0` = receipt written with no `FAIL`; `1` = receipt written containing ≥1 `FAIL` finding (receipt is still written honestly); `2` = usage/I/O error (no receipt written).
+- **`foldguard verify` (strict precedence `2 > 1 > 3 > 4 > 0`):**
+  - `2 INCOMPLETE`: missing/unreadable/malformed receipt, schema validation error, missing passed artifact (`artifact file not found: <path>`), or under `--require-meta` any of `model_version` / `weights_sha256` / `seed` is `NOT_DECLARED`.
+  - `1 MISMATCH`: `receipt_hash` mismatch, or any passed artifact file hash differs (or the receipt recorded `null` for that artifact slot).
+  - `3 INTACT_WITH_FINDINGS`: schema and hashes are intact, but the receipt records `FAIL` (or `WARN` under `--strict`).
+  - `4 INTACT_UNCHECKED`: schema and `receipt_hash` are valid, but no artifact file was passed; stdout never prints `VERIFIED`.
+  - `0 VERIFIED`: schema valid, `receipt_hash` matches, ≥1 artifact file passed and all passed files match, no `FAIL` (and no `WARN` under `--strict`).
+- **`foldguard badge`:** Runs `verify` internally with the same flags, renders a static offline shields.io badge (`md` or `json`) whose status word equals `verify`'s status word plus rule `fail` and `warn` counts, and exits `0` on any rendered badge (`2` only on CLI usage error).
+
+### 9.4 Trust Model & What a receipt does NOT prove
+
+- **Hash manifest, not asymmetric-key cryptography:** Python's standard library has no public-key cryptography. Anyone holding the receipt and files can edit a field and recompute a matching `receipt_hash`. Therefore, `receipt_hash` detects accidental corruption and careless edits, **not** deliberate forgery.
+- **Tamper-evident anchoring:** Trust in a receipt requires anchoring its `receipt_hash` in an external tamper-evident store (a git commit, release tag, CI log, or published checksum).
+- **What a receipt does NOT prove:**
+  - It does **not** prove scientific validity or biological correctness.
+  - It does **not** prove model accuracy.
+  - It does **not** prove reproducibility of GPU/diffusion/XLA results.
+  - It does **not** prove that self-declared `run_metadata` values are true.
+- **What a receipt DOES prove:** Only that each verified artifact file matches its recorded SHA-256 byte hash and that the recorded receipt content has not changed since sealing.
