@@ -1,0 +1,31 @@
+{
+  "name": "broken_kinase_ligand",
+  "dialect": "alphafold3",
+  "version": 2,
+  "modelSeeds": [42, 42],
+  "userCCD": "INVALID_CCD_HEADER_WITHOUT_DATA_BLOCK",
+  "sequences": [
+    {
+      "protein": {
+        "id": "A",
+        "sequence": "MKTAYIAKQRQISFVKSHFSRQLEERLGLIEVQZ",
+        "unpairedMsa": ">query\nMKTAYIAKQRQISFVKSHFSRQLEERLGLIEVQ\n",
+        "unpairedMsaPath": "missing_unpaired.a3m",
+        "templates": [
+          {
+            "mmcifPath": "missing_template.cif",
+            "queryIndices": [0, 1, 99],
+            "templateIndices": [0, 1]
+          }
+        ]
+      }
+    },
+    {
+      "ligand": {
+        "id": "A",
+        "smiles": "CC(=O)OC1=CC=CC=C1C(=O)O",
+        "ccdCodes": ["AIN"]
+      }
+    }
+  ]
+}

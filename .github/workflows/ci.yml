@@ -1,0 +1,56 @@
+name: FoldGuard CI
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+
+jobs:
+  test:
+    name: ${{ matrix.os }} / Python ${{ matrix.python-version }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+        python-version: ["3.10", "3.12"]
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python ${{ matrix.python-version }}
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+
+      - name: Install FoldGuard editable with dev dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -e ".[dev]"
+
+      - name: Run full pytest suite
+        run: pytest -v
+
+      - name: Live CLI smoke checks (real public fixtures + synthetic error exit)
+        shell: python
+        run: |
+          import subprocess
+          import sys
+
+          checks = [
+              (["foldguard", "preflight", "examples/real/af3_kras_g12c_sotorasib.json"], 0),
+              (["foldguard", "preflight", "examples/real/boltz2_affinity.yaml"], 0),
+              (["foldguard", "preflight", "examples/real/boltz2_prot.fasta", "--no-path-check"], 0),
+              (["foldguard", "diff", "examples/real/rcsb_2ptn.pdb", "examples/real/rcsb_2ptn.cif"], 0),
+              (["foldguard", "diff", "examples/real/rcsb_1ejg.pdb", "examples/real/rcsb_1ejg.pdb"], 0),
+              (["foldguard", "diff", "examples/real/rcsb_1b3a.pdb", "examples/real/rcsb_1b3a.pdb"], 0),
+              (["foldguard", "preflight", "examples/synthetic/af3_broken.json"], 1),
+              (["foldguard", "diff", "examples/synthetic/run_a_af3_301.json", "examples/synthetic/run_b_af3_304.json"], 1),
+          ]
+          for cmd, expected_rc in checks:
+              proc = subprocess.run(cmd, check=False)
+              if proc.returncode != expected_rc:
+                  print(f"FAILED: {cmd} returned {proc.returncode}, expected {expected_rc}", file=sys.stderr)
+                  sys.exit(1)
+          print(f"All {len(checks)} cross-platform CLI smoke checks passed.")

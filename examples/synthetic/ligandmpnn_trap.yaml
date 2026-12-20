@@ -1,0 +1,9 @@
+tool: ligandmpnn
+model_type: protein_mpnn
+pdb_path: target.pdb
+bias_AA_per_residue: per_res_bias.json
+cli_args:
+  - "--model_type"
+  - "protein_mpnn"
+  - "--bias-AA-per-residue"
+  - "per_res_bias.json"

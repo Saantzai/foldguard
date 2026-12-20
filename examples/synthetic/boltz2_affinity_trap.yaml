@@ -1,0 +1,11 @@
+version: 1
+sequences:
+  - protein:
+      id: A
+      sequence: MVLSPADKTNVKAAWGKVGAHAGEYGAEALERMFLSFPTTKTYFPHFDLSHGSAQVKGHG
+  - ligand:
+      id: B
+      smiles: CC(=O)Nc1ccc(O)cc1
+properties:
+  - affinity:
+      binder: B
