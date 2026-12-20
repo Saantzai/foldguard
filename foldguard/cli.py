@@ -1,4 +1,4 @@
-"""5-command CLI entry point (`preflight`, `diff`, `seal`, `verify`, `badge`)."""
+"""6-command CLI entry point (`preflight`, `diff`, `seal`, `verify`, `badge`, `campaign`)."""
 
 from __future__ import annotations
 
@@ -9,6 +9,12 @@ from typing import Sequence
 
 from foldguard import __version__
 from foldguard.badge import BADGE_FORMATS, run_badge
+from foldguard.campaign import (
+    render_campaign_init,
+    render_campaign_verify,
+    run_campaign_init,
+    verify_campaign,
+)
 from foldguard.diff import SUPPORTED_MODES, run_diff
 from foldguard.models import FoldGuardUsageError
 from foldguard.preflight import SUPPORTED_MODELS, run_preflight
@@ -136,6 +142,20 @@ def build_parser() -> argparse.ArgumentParser:
         help="Override sealed_at_utc timestamp (ISO-8601 UTC, e.g. 2026-12-20T00:00:00Z).",
     )
     p_seal.add_argument(
+        "--campaign",
+        dest="campaign_file",
+        type=Path,
+        default=None,
+        help="Optional pre-registered campaign.json path (emits receipt_version 2).",
+    )
+    p_seal.add_argument(
+        "--run-id",
+        dest="run_id",
+        type=str,
+        default=None,
+        help="Planned run_id inside --campaign (required when --campaign is passed).",
+    )
+    p_seal.add_argument(
         "--out",
         dest="out_file",
         type=Path,
@@ -225,6 +245,62 @@ def build_parser() -> argparse.ArgumentParser:
         help="Badge output format: md or json (default: md).",
     )
 
+    # Command 6: campaign (init, verify)
+    p_camp = sub.add_parser(
+        "campaign",
+        help="Pre-register a campaign plan and verify receipt completeness against it.",
+    )
+    camp_sub = p_camp.add_subparsers(dest="campaign_command", required=True)
+
+    p_cinit = camp_sub.add_parser(
+        "init",
+        help="Validate a campaign plan JSON and write campaign.json with canonical campaign_id.",
+    )
+    p_cinit.add_argument(
+        "--plan",
+        dest="plan_file",
+        type=Path,
+        required=True,
+        help="Path to user-written campaign plan JSON.",
+    )
+    p_cinit.add_argument(
+        "--out",
+        dest="out_file",
+        type=Path,
+        required=True,
+        help="Destination path for campaign.json.",
+    )
+    p_cinit.add_argument(
+        "--created-at",
+        dest="created_at",
+        type=str,
+        default=None,
+        help="Override created_at_utc timestamp (ISO-8601 UTC, e.g. 2026-12-20T00:00:00Z).",
+    )
+
+    p_cver = camp_sub.add_parser(
+        "verify",
+        help="Verify all receipts in a directory against a pre-registered campaign.json.",
+    )
+    p_cver.add_argument("campaign_file", type=Path, help="Path to campaign.json.")
+    p_cver.add_argument(
+        "--receipts",
+        dest="receipts_dir",
+        type=Path,
+        required=True,
+        help="Directory containing sealed receipt JSON files.",
+    )
+    p_cver.add_argument(
+        "--require-meta",
+        action="store_true",
+        help="Return exit code 2 (INCOMPLETE) if any planned run has NOT_DECLARED model_version, weights_sha256, or seed.",
+    )
+    p_cver.add_argument(
+        "--require-outputs",
+        action="store_true",
+        help="Return exit code 2 (INCOMPLETE) if any planned run was sealed without --output.",
+    )
+
     return parser
 
 
@@ -289,6 +365,8 @@ def main(argv: Sequence[str] | None = None) -> int:
                 model=args.model,
                 no_path_check=args.no_path_check,
                 sealed_at=args.sealed_at,
+                campaign_path=args.campaign_file,
+                run_id=args.run_id,
             )
             print(render_seal_summary(receipt, args.out_file))
             return rc
@@ -317,6 +395,26 @@ def main(argv: Sequence[str] | None = None) -> int:
             )
             print(output)
             return 0
+
+        if args.command == "campaign":
+            if args.campaign_command == "init":
+                campaign = run_campaign_init(
+                    plan_path=args.plan_file,
+                    out_path=args.out_file,
+                    created_at=args.created_at,
+                )
+                print(render_campaign_init(campaign, args.out_file))
+                return 0
+            if args.campaign_command == "verify":
+                result = verify_campaign(
+                    campaign_path=args.campaign_file,
+                    receipts_dir=args.receipts_dir,
+                    require_meta=args.require_meta,
+                    require_outputs=args.require_outputs,
+                )
+                print(render_campaign_verify(result))
+                return result.exit_code
+            raise FoldGuardUsageError(f"Unknown campaign command: {args.campaign_command}")
 
         raise FoldGuardUsageError(f"Unknown command: {args.command}")
 

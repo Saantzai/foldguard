@@ -184,6 +184,26 @@ $ foldguard badge receipt.json --input examples/real/af3_kras_g12c_sotorasib.jso
 
 ---
 
+## Pre-Registered Campaigns (`campaign init` -> `seal --campaign` -> `campaign verify`)
+
+FoldGuard Layer 3 makes dropped or cherry-picked runs detectable across a multi-run study:
+
+1. Write a `plan.json` listing `campaign_name`, `model`, `model_version`, `weights_sha256`, and every `planned_runs` entry (`run_id`, 64-hex `input_sha256`, `seed`; unique `run_id` values).
+2. Run `foldguard campaign init --plan plan.json --out campaign.json` to compute the canonical `campaign_id` (SHA-256 of the canonical plan).
+3. Seal each run (including crashed runs without `--output`) with `foldguard seal --input <file> --campaign campaign.json --run-id <id> --out receipts/<id>.json`. This emits a `receipt_version: 2` receipt containing `"campaign": {"campaign_id", "run_id"}` and exits `2` before writing if `run_id` is unknown, the input SHA-256 differs from the plan, or the resolved model differs from `plan.model`.
+4. Run `foldguard campaign verify campaign.json --receipts receipts/` to verify that every planned run has exactly one intact receipt whose `campaign_id`, `input_sha256`, `model`, and declared settings (`model_version`, `weights_sha256`, `seed`) match the plan. Any `NOT_DECLARED` setting is listed under `unverified settings` (use `--require-meta` to turn `NOT_DECLARED` into exit `2 INCOMPLETE`; use `--require-outputs` to require `--output` on every run). Other `.json` files in `--receipts` are never silently skipped: a `v1` receipt counts as `EXTRA (3)`, while `campaign.json` itself or an unrelated JSON file is explicitly listed under `other files`.
+
+> Note: `foldguard seal` without `--campaign` behaves identically to v0.2.0 and emits `receipt_version: 1`. `foldguard verify` accepts both `receipt_version` `1` and `2`.
+
+### What campaigns do and do NOT prove
+
+- **Requires prior anchoring:** A campaign catches dropped planned runs **only** if `campaign.json` was anchored (attested, Layer 1) **before** the runs were executed. Without anchoring, a lab can rewrite `plan.json` and regenerate `campaign.json` after the fact.
+- **Does not prevent registering a second campaign:** Nothing stops a lab from initializing a brand-new campaign later. However, anchored campaigns are public in the Rekor transparency log under the workflow identity, so a reviewer can search for every campaign that identity registered.
+- **Does not detect out-of-band runs:** Runs executed entirely outside FoldGuard leave no trace in `campaign.json` or its receipts.
+- **Does not prove biology or GPU provenance:** Folding runs happen on external GPUs; a `COMPLETE` campaign proves only that every pre-registered run has a matching, intact receipt—not model accuracy, scientific validity, or how a structure was produced.
+
+---
+
 ## CLI Reference & Exit Codes
 
 ```text
@@ -197,7 +217,8 @@ foldguard diff <run_a_output> <run_b_output>
 
 foldguard seal --input <file> [--output <file>] [--run-meta <file>]
   [--model auto|af3|boltz2|chai|openfold3|ligandmpnn|bindcraft|evo2]
-  [--no-path-check] [--sealed-at <ISO-8601 UTC>] --out <receipt.json>
+  [--no-path-check] [--sealed-at <ISO-8601 UTC>]
+  [--campaign <campaign.json> --run-id <id>] --out <receipt.json>
 
 foldguard verify <receipt.json>
   [--input <file>] [--output <file>] [--run-meta <file>]
@@ -206,15 +227,21 @@ foldguard verify <receipt.json>
 foldguard badge <receipt.json>
   [--input <file>] [--output <file>] [--run-meta <file>]
   [--strict] [--require-meta] [--format md|json]
+
+foldguard campaign init --plan <plan.json> --out <campaign.json>
+  [--created-at <ISO-8601 UTC>]
+
+foldguard campaign verify <campaign.json> --receipts <dir>
+  [--require-meta] [--require-outputs]
 ```
 
-### Exit Codes: `preflight`, `diff`, `seal`
+### Exit Codes: `preflight`, `diff`, `seal`, `campaign init`
 
 | Exit Code | Meaning |
 | :---: | --- |
-| `0` | Pass - zero `ERROR`/`FAIL` findings (and zero `WARN` under `--strict` for `preflight`/`diff`); for `seal`, receipt written with no `FAIL` |
+| `0` | Pass - zero `ERROR`/`FAIL` findings (and zero `WARN` under `--strict` for `preflight`/`diff`); for `seal`, receipt written with no `FAIL`; for `campaign init`, `campaign.json` written |
 | `1` | Fail - one or more `ERROR`/`FAIL` findings (or `WARN` under `--strict`); for `seal`, receipt is still written recording all `FAIL` findings honestly |
-| `2` | Usage / I/O / parse error (missing file, invalid syntax, ambiguous `--model`); for `seal`, no receipt written |
+| `2` | Usage / I/O / parse error (missing file, invalid syntax, ambiguous `--model`, invalid plan, unknown `--run-id`, input SHA-256 mismatch, or model mismatch against plan); no receipt/campaign written |
 
 ### Exit Codes: `verify` (Precedence: `2 > 1 > 3 > 4 > 0`)
 
@@ -232,6 +259,15 @@ foldguard badge <receipt.json>
 | :---: | --- |
 | `0` | Badge rendered in `md` or `json` for any of the 5 `verify` statuses (`fail` and `warn` are per-rule counts) |
 | `2` | CLI usage error (invalid flags or missing required positional `<receipt.json>`) |
+
+### Exit Codes: `campaign verify` (Precedence: `2 > 1 > 3 > 0`)
+
+| Exit Code | Status Word | Meaning |
+| :---: | --- | --- |
+| `0` | `COMPLETE` | Every planned run has exactly one intact `receipt_version: 2` receipt matching `campaign_id`, `input_sha256`, `model`, and all declared settings (`model_version`, `weights_sha256`, `seed`); any `NOT_DECLARED` settings are listed under `unverified settings` |
+| `1` | `MISMATCH` | Any receipt fails `receipt_hash` or schema check, references another `campaign_id`, or disagrees with the plan on `input_sha256`, `model`, or declared `model_version` / `weights_sha256` / `seed` |
+| `2` | `INCOMPLETE` | Any planned run has no receipt (the cherry-picking signal), `campaign.json` / its plan / `--receipts` directory is malformed or missing, `--require-meta` finds `NOT_DECLARED` settings, or `--require-outputs` finds a run sealed without `--output` |
+| `3` | `EXTRA` | A receipt exists for a `run_id` not in the plan, two or more receipts share the same `run_id`, or an un-campaigned `v1` receipt is present in `--receipts` |
 
 ---
 

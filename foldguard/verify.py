@@ -22,17 +22,20 @@ EXIT_INTACT_WITH_FINDINGS = 3
 EXIT_INTACT_UNCHECKED = 4
 
 
-def _load_receipt_validator() -> Draft202012Validator:
+def _load_receipt_validator(filename: str) -> Draft202012Validator:
     raw = (
         resources.files("foldguard.schemas")
-        .joinpath("receipt_v1.json")
+        .joinpath(filename)
         .read_text(encoding="utf-8")
     )
     schema = json.loads(raw)
     return Draft202012Validator(schema)
 
 
-_RECEIPT_VALIDATOR = _load_receipt_validator()
+_RECEIPT_VALIDATORS: dict[int, Draft202012Validator] = {
+    1: _load_receipt_validator("receipt_v1.json"),
+    2: _load_receipt_validator("receipt_v2.json"),
+}
 
 
 @dataclass
@@ -56,7 +59,7 @@ def verify_receipt(
     strict: bool = False,
     require_meta: bool = False,
 ) -> VerifyResult:
-    """Verify a FoldGuard receipt against receipt_v1 schema, receipt_hash, and passed artifacts.
+    """Verify a FoldGuard receipt (v1 or v2) against schema, receipt_hash, and passed artifacts.
 
     Exit code precedence: 2 (INCOMPLETE) > 1 (MISMATCH) > 3 (INTACT_WITH_FINDINGS)
                           > 4 (INTACT_UNCHECKED) > 0 (VERIFIED).
@@ -91,8 +94,22 @@ def verify_receipt(
             details=["schema error: receipt top-level value must be a JSON object"],
         )
 
+    raw_ver = receipt.get("receipt_version")
+    validator = (
+        _RECEIPT_VALIDATORS.get(raw_ver)
+        if isinstance(raw_ver, int) and not isinstance(raw_ver, bool)
+        else None
+    )
+    if validator is None:
+        return VerifyResult(
+            exit_code=EXIT_INCOMPLETE,
+            status="INCOMPLETE",
+            receipt_path=rpath_str,
+            details=[f"schema error at $.receipt_version: expected 1 or 2, got {raw_ver!r}"],
+        )
+
     schema_errors = sorted(
-        _RECEIPT_VALIDATOR.iter_errors(receipt),
+        validator.iter_errors(receipt),
         key=lambda e: [str(p) for p in e.path],
     )
     if schema_errors:

@@ -94,24 +94,24 @@ def _relative_posix_artifact(path: Path) -> dict[str, Any]:
     }
 
 
-def _parse_sealed_at(sealed_at: str | None) -> str:
-    if sealed_at is None:
+def parse_utc_timestamp(raw_ts: str | None, flag_name: str = "--sealed-at") -> str:
+    if raw_ts is None:
         return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-    raw = sealed_at.strip()
+    raw = raw_ts.strip()
     if not raw or ("T" not in raw and "t" not in raw):
         raise FoldGuardUsageError(
-            f"Invalid --sealed-at timestamp '{sealed_at}': expected ISO-8601 UTC (e.g. 2026-12-20T00:00:00Z)."
+            f"Invalid {flag_name} timestamp '{raw_ts}': expected ISO-8601 UTC (e.g. 2026-12-20T00:00:00Z)."
         )
     normalized = raw[:-1] + "+00:00" if raw.endswith(("Z", "z")) else raw
     try:
         dt = datetime.fromisoformat(normalized)
     except ValueError as exc:
         raise FoldGuardUsageError(
-            f"Invalid --sealed-at timestamp '{sealed_at}': {exc}"
+            f"Invalid {flag_name} timestamp '{raw_ts}': {exc}"
         ) from exc
     if dt.tzinfo is None or dt.utcoffset() != timedelta(0):
         raise FoldGuardUsageError(
-            f"--sealed-at timestamp must be in UTC (Z or +00:00), got '{sealed_at}'."
+            f"{flag_name} timestamp must be in UTC (Z or +00:00), got '{raw_ts}'."
         )
     if dt.microsecond:
         return dt.strftime("%Y-%m-%dT%H:%M:%S.%fZ")
@@ -242,20 +242,51 @@ def run_seal(
     model: str = "auto",
     no_path_check: bool = False,
     sealed_at: str | None = None,
+    campaign_path: Path | None = None,
+    run_id: str | None = None,
 ) -> tuple[dict[str, Any], int]:
-    """Run preflight, hash raw artifact bytes, and write a canonical-hashed receipt JSON."""
+    """Run preflight, hash raw artifact bytes, and write a canonical-hashed receipt JSON (v1 or v2)."""
     if model not in SUPPORTED_MODELS:
         raise FoldGuardUsageError(
             f"Unsupported --model '{model}'. Choose from: {', '.join(SUPPORTED_MODELS)}."
         )
+    if (campaign_path is None) != (run_id is None):
+        raise FoldGuardUsageError(
+            "--campaign and --run-id must be provided together."
+        )
 
-    sealed_at_utc = _parse_sealed_at(sealed_at)
+    sealed_at_utc = parse_utc_timestamp(sealed_at, flag_name="--sealed-at")
 
     # Validate and hash all declared files before writing anything.
     input_artifact = _relative_posix_artifact(input_path)
     output_artifact = _relative_posix_artifact(output_path) if output_path is not None else None
     run_meta_artifact = _relative_posix_artifact(run_meta_path) if run_meta_path is not None else None
     run_metadata = _load_run_metadata(run_meta_path)
+
+    campaign_obj: dict[str, Any] | None = None
+    campaign_block: dict[str, str] | None = None
+    if campaign_path is not None and run_id is not None:
+        from foldguard.campaign import load_and_validate_campaign
+
+        campaign_obj, c_errors = load_and_validate_campaign(campaign_path)
+        if campaign_obj is None:
+            raise FoldGuardUsageError("Invalid --campaign file: " + "; ".join(c_errors))
+        planned_map = {r["run_id"]: r for r in campaign_obj["plan"]["planned_runs"]}
+        if run_id not in planned_map:
+            raise FoldGuardUsageError(
+                f"--run-id '{run_id}' is not registered in campaign '{campaign_path}'."
+            )
+        expected_sha = planned_map[run_id]["input_sha256"]
+        actual_sha = input_artifact["sha256"]
+        if actual_sha != expected_sha:
+            raise FoldGuardUsageError(
+                f"Input SHA-256 mismatch for run '{run_id}': "
+                f"plan expects {expected_sha}, got {actual_sha}."
+            )
+        campaign_block = {
+            "campaign_id": campaign_obj["campaign_id"],
+            "run_id": run_id,
+        }
 
     # Run the exact existing preflight validator.
     report = run_preflight(
@@ -264,6 +295,14 @@ def run_seal(
         no_path_check=no_path_check,
         strict=False,
     )
+
+    if campaign_obj is not None:
+        planned_model = campaign_obj["plan"]["model"]
+        if report.detected_mode != planned_model:
+            raise FoldGuardUsageError(
+                f"Model mismatch for campaign '{campaign_path}': "
+                f"plan expects '{planned_model}', resolved input model is '{report.detected_mode}'."
+            )
 
     input_data: Any = None
     if input_path.suffix.lower() in {".json", ".yaml", ".yml"}:
@@ -288,7 +327,7 @@ def run_seal(
     preflight_status = "FAIL" if summary["fail"] > 0 else ("WARN" if summary["warn"] > 0 else "PASS")
 
     receipt: dict[str, Any] = {
-        "receipt_version": 1,
+        "receipt_version": 2 if campaign_block is not None else 1,
         "model": report.detected_mode,
         "artifacts": {
             "input": input_artifact,
@@ -310,6 +349,8 @@ def run_seal(
             "sealed_at_utc": sealed_at_utc,
         },
     }
+    if campaign_block is not None:
+        receipt["campaign"] = campaign_block
     receipt["receipt_hash"] = compute_receipt_hash(receipt)
 
     try:
@@ -341,4 +382,7 @@ def render_seal_summary(receipt: dict[str, Any], out_path: Path) -> str:
     if receipt["artifacts"]["run_meta"] is not None:
         meta_art = receipt["artifacts"]["run_meta"]
         lines.append(f"  meta_sha256  : {meta_art['sha256']} ({meta_art['relpath']})")
+    if "campaign" in receipt:
+        c = receipt["campaign"]
+        lines.append(f"  campaign     : {c['campaign_id']} (run_id={c['run_id']})")
     return "\n".join(lines)

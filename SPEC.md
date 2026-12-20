@@ -35,13 +35,17 @@ foldguard/
 │   ├── preflight.py              # Auto-detection & all FG-PRE-* deterministic checks
 │   ├── diff.py                   # Auto-detection & all FG-DIFF-* numerical/metadata regression checks
 │   ├── render.py                 # table (ASCII), json, md, and standalone html report renderers
-│   ├── seal.py                   # `foldguard seal`: raw-byte SHA-256 hashing & canonical receipt_v1 writer
-│   ├── verify.py                 # `foldguard verify`: Draft 2020-12 schema, receipt_hash & artifact checker
+│   ├── seal.py                   # `foldguard seal`: raw-byte SHA-256 hashing & canonical receipt_v1/v2 writer
+│   ├── verify.py                 # `foldguard verify`: Draft 2020-12 schema (v1/v2), receipt_hash & artifact checker
 │   ├── badge.py                  # `foldguard badge`: offline shields.io static badge generator
-│   ├── cli.py                    # 5-command argparse CLI (`preflight`, `diff`, `seal`, `verify`, `badge`)
+│   ├── campaign.py               # `foldguard campaign`: pre-registered campaign init & completeness verifier
+│   ├── cli.py                    # 6-command argparse CLI (`preflight`, `diff`, `seal`, `verify`, `badge`, `campaign`)
 │   └── schemas/
 │       ├── __init__.py           # Package marker for importlib.resources
-│       └── receipt_v1.json       # Bundled Draft 2020-12 JSON Schema (`urn:foldguard:receipt:v1`)
+│       ├── receipt_v1.json       # Bundled Draft 2020-12 JSON Schema (`urn:foldguard:receipt:v1`)
+│       ├── receipt_v2.json       # Bundled Draft 2020-12 JSON Schema (`urn:foldguard:receipt:v2`)
+│       ├── campaign_plan_v1.json # Bundled Draft 2020-12 JSON Schema (`urn:foldguard:campaign-plan:v1`)
+│       └── campaign_v1.json      # Bundled Draft 2020-12 JSON Schema (`urn:foldguard:campaign:v1`)
 ├── examples/
 │   ├── real/                     # Unedited public AF3, Boltz-2, and RCSB PDB/mmCIF files + SOURCES.md
 │   ├── synthetic/                # Hand-crafted negative unit fixtures + README.md
@@ -50,7 +54,8 @@ foldguard/
     ├── test_preflight.py         # Unit tests covering all FG-PRE-* rules
     ├── test_diff.py              # Unit tests covering all FG-DIFF-* rules & structural edge cases
     ├── test_cli.py               # End-to-end CLI tests covering real/synthetic fixtures & cp1252 safety
-    └── test_seal_verify.py       # Receipt seal, verify (0/1/2/3/4), badge, canonicalisation & trust-limit tests
+    ├── test_seal_verify.py       # Receipt seal, verify (0/1/2/3/4), badge, canonicalisation & trust-limit tests
+    └── test_campaign.py          # Pre-registered campaign init, v2 sealing, and completeness/precedence tests
 ```
 
 ---
@@ -207,6 +212,8 @@ When `--out <path>` is provided, writes the formatted report with `UTF-8` encodi
    - Verifies exit codes (`0`, `1`, `2`), `--strict`, `--tol`, all 4 output formats (`table`, `json`, `md`, `html`), `--out`, and Windows `cp1252` stdout safety.
 4. **`tests/test_seal_verify.py`:**
    - Verifies `seal`, `verify` (all 5 exit codes `0`/`1`/`2`/`3`/`4` and precedence), `badge` (`md`/`json`), canonical hashing, pretty-printed byte determinism, forgery-limit behaviour, and forbidden-word compliance.
+5. **`tests/test_campaign.py`:**
+   - Verifies `campaign init`, `seal --campaign --run-id` (`receipt_version: 2`, crashed runs without `--output`, rejection of unknown `run_id` / mismatched `input_sha256`), `verify` on v2 receipts, and `campaign verify` across all 4 exit codes (`0`/`1`/`2`/`3`) and precedence (`2 > 1 > 3 > 0`).
 
 ---
 
@@ -237,13 +244,13 @@ When `--out <path>` is provided, writes the formatted report with `UTF-8` encodi
 
 ### 9.3 Exit Codes & Precedence
 
-- **`foldguard seal`:** `0` = receipt written with no `FAIL`; `1` = receipt written containing ≥1 `FAIL` finding (receipt is still written honestly); `2` = usage/I/O error (no receipt written).
+- **`foldguard seal`:** `0` = receipt written with no `FAIL`; `1` = receipt written containing >=1 `FAIL` finding (receipt is still written honestly); `2` = usage/I/O error (no receipt written).
 - **`foldguard verify` (strict precedence `2 > 1 > 3 > 4 > 0`):**
   - `2 INCOMPLETE`: missing/unreadable/malformed receipt, schema validation error, missing passed artifact (`artifact file not found: <path>`), or under `--require-meta` any of `model_version` / `weights_sha256` / `seed` is `NOT_DECLARED`.
   - `1 MISMATCH`: `receipt_hash` mismatch, or any passed artifact file hash differs (or the receipt recorded `null` for that artifact slot).
   - `3 INTACT_WITH_FINDINGS`: schema and hashes are intact, but the receipt records `FAIL` (or `WARN` under `--strict`).
   - `4 INTACT_UNCHECKED`: schema and `receipt_hash` are valid, but no artifact file was passed; stdout never prints `VERIFIED`.
-  - `0 VERIFIED`: schema valid, `receipt_hash` matches, ≥1 artifact file passed and all passed files match, no `FAIL` (and no `WARN` under `--strict`).
+  - `0 VERIFIED`: schema valid, `receipt_hash` matches, >=1 artifact file passed and all passed files match, no `FAIL` (and no `WARN` under `--strict`).
 - **`foldguard badge`:** Runs `verify` internally with the same flags, renders a static offline shields.io badge (`md` or `json`) whose status word equals `verify`'s status word plus rule `fail` and `warn` counts, and exits `0` on any rendered badge (`2` only on CLI usage error).
 
 ### 9.4 Trust Model & What a receipt does NOT prove
@@ -256,3 +263,41 @@ When `--out <path>` is provided, writes the formatted report with `UTF-8` encodi
   - It does **not** prove reproducibility of GPU/diffusion/XLA results.
   - It does **not** prove that self-declared `run_metadata` values are true.
 - **What a receipt DOES prove:** Only that each verified artifact file matches its recorded SHA-256 byte hash and that the recorded receipt content has not changed since sealing.
+
+---
+
+## 10. Pre-Registered Campaigns (Layer 3)
+
+### 10.1 Schemas & Canonical `campaign_id`
+
+- **Plan schema (`foldguard/schemas/campaign_plan_v1.json`, `$id: urn:foldguard:campaign-plan:v1`):** Validates `{campaign_name, model, model_version, weights_sha256, planned_runs: [{run_id, input_sha256 (64-hex), seed (int|str)}]}`. `campaign.py` additionally enforces unique `run_id` values and rejects boolean `seed` values.
+- **Campaign manifest (`foldguard/schemas/campaign_v1.json`, `$id: urn:foldguard:campaign:v1`):** Created by `foldguard campaign init --plan <plan.json> --out <campaign.json> [--created-at <ISO-8601 UTC>]`. Computes `campaign_id = sha256(canonical_json_bytes(plan))` and writes `{campaign_version: 1, campaign_id, plan, created_at_utc}` pretty-printed with a single trailing LF via `write_bytes`.
+- **Campaign-bound receipt (`foldguard/schemas/receipt_v2.json`, `$id: urn:foldguard:receipt:v2`):** Identical to `receipt_v1.json` except `receipt_version: 2` and an additional required `campaign: {campaign_id, run_id}` object.
+  - `foldguard seal` without `--campaign` remains byte-identical to v0.2.0 (`receipt_version: 1`).
+  - `foldguard seal --campaign <campaign.json> --run-id <id>` exits `2` without writing if `--campaign`/`--run-id` are unpaired, `campaign.json` is invalid, `run_id` is absent from `planned_runs`, the input file's raw SHA-256 differs from the planned `input_sha256`, or the resolved model differs from `plan.model`. Crashed runs without `--output` remain sealable (`artifacts.output: null`).
+  - `foldguard verify` dispatches by `receipt_version` (`1` or `2`).
+
+### 10.2 `foldguard campaign verify` Settings Enforcement, Flags & Exit Codes (Precedence: `2 > 1 > 3 > 0`)
+
+- **Plan settings enforcement per receipt:**
+  - `receipt.model` must equal `plan.model` -> otherwise `1 MISMATCH`.
+  - `run_metadata.model_version` must equal `plan.model_version`, `run_metadata.weights_sha256` must equal `plan.weights_sha256`, and `run_metadata.seed` must equal that run's planned `seed` (strict type-and-value match). Any declared value that differs -> `1 MISMATCH`.
+  - Any `NOT_DECLARED` setting is listed under `unverified settings` in stdout without changing the exit code by default; passing `--require-meta` turns `NOT_DECLARED` into `2 INCOMPLETE`.
+- **Output requirement (`--require-outputs`):** By default, crashed/input-only runs sealed without `--output` (`artifacts.output: null`) remain valid (`0 COMPLETE`) and are noted in stdout. Passing `--require-outputs` turns any missing output into `2 INCOMPLETE`.
+- **Non-v2 `.json` files in `--receipts` (never silently skipped):**
+  - Intact `receipt_version: 1` receipt -> `3 EXTRA` (tampered/invalid v1 receipt -> `1 MISMATCH`).
+  - `campaign.json` itself (same path or valid `campaign_v1` copy matching `campaign_id`) -> explicitly listed under `other files` and skipped (does not change exit code).
+  - Unrelated valid JSON file (no `receipt_version` key) -> explicitly listed under `other files` and skipped (does not change exit code).
+  - Corrupt/unparseable `.json` file or unknown `receipt_version` -> `1 MISMATCH`.
+- **Exit codes (`2 > 1 > 3 > 0`):**
+  - `2 INCOMPLETE`: Any planned `run_id` has no receipt in `--receipts <dir>`, `campaign.json` / its plan / `--receipts` directory is missing or malformed, `--require-meta` encounters `NOT_DECLARED`, or `--require-outputs` encounters a receipt with `artifacts.output: null`.
+  - `1 MISMATCH`: Any receipt fails JSON/schema validation, fails `receipt_hash`, references a different `campaign_id`, or disagrees with the plan on `input_sha256`, `model`, or declared `model_version` / `weights_sha256` / `seed`.
+  - `3 EXTRA`: A receipt exists for an unplanned `run_id`, two or more receipts share the same `run_id`, or an un-campaigned `v1` receipt is present in `--receipts`.
+  - `0 COMPLETE`: Every planned run has exactly one intact `receipt_version: 2` receipt passing all active checks.
+- Output is pure ASCII and lists every missing, mismatched, and extra `run_id`, plus any `unverified settings`, `missing outputs`, and `other files`.
+
+### 10.3 What campaigns do and do NOT prove
+
+- Catches dropped planned runs **only** if `campaign.json` was anchored (attested, Layer 1) **before** the runs. Without prior anchoring, a plan can be rewritten after the fact.
+- Does **not** stop a lab from registering a second campaign; however, anchored campaigns are public in Rekor under the workflow identity so a reviewer can search for every campaign that identity registered.
+- Does **not** detect runs done entirely outside `foldguard`, and does **not** prove biology, model accuracy, or how a structure was produced on an external GPU.
