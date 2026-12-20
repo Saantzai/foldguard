@@ -167,14 +167,14 @@ Full deterministic checks, fix hints, and boundaries live in [RULES.md](RULES.md
 | `FG-PRE-BOLTZ-001` | Boltz-2 | Boltz-2 YAML & FASTA schema, missing local `msa` paths (honoring `msa: empty`), and dangling `properties[].affinity.binder` references | [boltz#636](https://github.com/jwohlwend/boltz/issues/636) |
 | `FG-PRE-CHAI-001` | Chai-1 / Chai-2 | Malformed Chai FASTA headers (`>entity\|name=...`), empty payloads, invalid polymer characters | [chai-lab#426](https://github.com/chaidiscovery/chai-lab/issues/426) |
 | `FG-PRE-OF3-001` | OpenFold3 | OpenFold3 `queries`/`chains`/`molecule_type`/sequence/ligand schema validation | [of3p2_technical_report.pdf](https://portal.openfold.io/reports/of3p2_technical_report.pdf) |
-| `FG-PRE-MPNN-001` | LigandMPNN / ProteinMPNN | Silent `--bias-AA-per-residue` / `--bias_by_res_jsonl` no-op when running under `--model=proteinmpnn` | [LigandMPNN#59](https://github.com/dauparas/LigandMPNN/issues/59) |
+| `FG-PRE-MPNN-001` | LigandMPNN / ProteinMPNN | Per-residue bias (`--bias-AA-per-residue` / `--bias_by_res_jsonl`) is not respected under `--model=proteinmpnn` | [LigandMPNN#59](https://github.com/dauparas/LigandMPNN/issues/59) |
 | `FG-PRE-EVO2-001` | Evo2 (`evo2_20b`) | Checkpoint manifest layer-count parity failure (e.g., 24 pruned layers vs 50-layer model card) | [evo2#238](https://github.com/ArcInstitute/evo2/issues/238) |
 | `FG-DIFF-COORD-001` | PDB / mmCIF | Intersected `(chain_id, resseq, icode)` C-alpha Kabsch RMSD drift (altloc-safe), clean error if `< 3` residues overlap | [alphafold3#772](https://github.com/google-deepmind/alphafold3/issues/772), [chai-lab#426](https://github.com/chaidiscovery/chai-lab/issues/426) |
 | `FG-DIFF-META-001` | AlphaFold 3 (general) | Version upgrade on byte-identical `weights_sha256` (`ERROR`) and XLA/JAX/GPU provenance drift on identical `seed` (`WARN`) | [alphafold3#743](https://github.com/google-deepmind/alphafold3/issues/743), [alphafold3#772](https://github.com/google-deepmind/alphafold3/issues/772) |
 | `FG-DIFF-PAE-001` | AlphaFold 3 | PAE middle-compression (`p10` rises, `p90` falls, IQR shrinks `>15%`) and quantile/elementwise PAE drift | [alphafold3#743](https://github.com/google-deepmind/alphafold3/issues/743) |
 | `FG-DIFF-RANK-001` | Boltz-2, OpenFold3 | Affinity/confidence table Pearson R, Spearman rho, top-k overlap, and max absolute delta regressions | [boltz#636](https://github.com/jwohlwend/boltz/issues/636), [of3p2_technical_report.pdf](https://portal.openfold.io/reports/of3p2_technical_report.pdf) |
-| `FG-DIFF-EMB-001` | Profluent E1 | Token/sequence embedding matrix divergence (max abs diff & minimum cosine similarity) | [E1#7](https://github.com/Profluent-AI/E1/issues/7) |
-| `FG-DIFF-SEQ-001` | BindCraft | FASTA/trajectory sequence mismatch rate and mean Hamming distance on expected seed replays | [BindCraft#351](https://github.com/martinpacesa/BindCraft/issues/351) |
+| `FG-DIFF-EMB-001` | Profluent E1 | Observed token/sequence embedding divergence between sequential loops and single-sequence runs | [E1#7](https://github.com/Profluent-AI/E1/issues/7) |
+| `FG-DIFF-SEQ-001` | BindCraft | FASTA/trajectory sequence mismatch rate and mean Hamming distance on saved-seed replays | [BindCraft#351](https://github.com/martinpacesa/BindCraft/issues/351) |
 | `FG-DIFF-SANITY-001` | Evo2 (`evo2_20b`) | Checkpoint layer-count mismatch and sanity loss/accuracy regression gate | [evo2#238](https://github.com/ArcInstitute/evo2/issues/238) |
 
 ### Advisory Warnings (`WARN`, Fail Only Under `--strict`)
@@ -182,10 +182,10 @@ Full deterministic checks, fix hints, and boundaries live in [RULES.md](RULES.md
 | Rule ID | Model(s) | What It Flags | Primary Evidence |
 | --- | --- | --- | --- |
 | `FG-PRE-AF3-004` | AlphaFold 3 | Run manifests without pinned XLA/JAX compilation cache or runtime provenance | [alphafold3#772](https://github.com/google-deepmind/alphafold3/issues/772) |
-| `FG-PRE-BOLTZ-002` | Boltz-2 | Affinity request without `--affinity_mw_correction` (CLI defaults OFF) | [boltz#636](https://github.com/jwohlwend/boltz/issues/636) |
+| `FG-PRE-BOLTZ-002` | Boltz-2 | Affinity prediction requested (benchmark reproducibility contested: R `0.65` reported vs `~0.52` reproduced across users; root cause unverified) | [boltz#636](https://github.com/jwohlwend/boltz/issues/636) |
 | `FG-PRE-CHAI-002` | Chai-1 / Chai-2 | `--seed` determinism caveat (~0.65 A RMSD spread across same-config repeats) | [chai-lab#426](https://github.com/chaidiscovery/chai-lab/issues/426) |
-| `FG-PRE-OF3-002` | OpenFold3 (`preview2`) | RNA + AMD ROCm/`rocBLASLt` caveat and single-sample confidence-only ligand ranking caveat | [of3p2_technical_report.pdf](https://portal.openfold.io/reports/of3p2_technical_report.pdf) |
-| `FG-PRE-BINDCRAFT-001` | BindCraft | Saved-seed replay caveat (ColabDesign unseeded sequence mutations) | [BindCraft#351](https://github.com/martinpacesa/BindCraft/issues/351) |
+| `FG-PRE-OF3-002` | OpenFold3 (`preview2`) | RNA + AMD ROCm/`rocBLASLt` caveat and confidence-only top-1 ligand pose ranking caveat | [of3p2_technical_report.pdf](https://portal.openfold.io/reports/of3p2_technical_report.pdf) |
+| `FG-PRE-BINDCRAFT-001` | BindCraft | Saved-seed replay caveat (unseeded ColabDesign mutations: reporter's hypothesis, maintainer concurs, unconfirmed) | [BindCraft#351](https://github.com/martinpacesa/BindCraft/issues/351) |
 | `FG-DIFF-COORD-002` | Symmetric multimers | Identical-sequence homomer chains detected (naive chain-ID Kabsch RMSD caveat) | RCSB `1B3A`, [alphafold3#772](https://github.com/google-deepmind/alphafold3/issues/772) |
 | `FG-DIFF-RANK-002` | OpenFold3 (`preview2`) | Top-1 pose ranking inversion (highest confidence disagrees with oracle RMSD/quality or flips) | [of3p2_technical_report.pdf](https://portal.openfold.io/reports/of3p2_technical_report.pdf) |
 
@@ -203,14 +203,14 @@ Do **not** treat a green `foldguard` exit code as proof that a structure predict
 
    | Upstream Project | Pinned Version / Commit Verified Against |
    | --- | --- |
-   | `google-deepmind/alphafold3` | commit `b66c7137b5f9` (schema `v1`-`v4`, `docs/input.md`, issues `#732`, `#743`, `#772`) |
+   | `google-deepmind/alphafold3` | commit `b66c7137b5f9` (schema `v1`-`v4`, `docs/input.md`, `#732`, `#743`, `#772` opened `2026-10-23`) |
    | `jwohlwend/boltz` | commit `b1ebfc46ecf5` (`examples/*.yaml` & `*.fasta`, issue `#636`) |
    | `chaidiscovery/chai-lab` | `v0.6.1` (issue `#426`) |
-   | `OpenFold3` | `OpenFold3-preview2` technical report (`2026-03-13`) |
-   | `dauparas/LigandMPNN` | issue `#59` (`2025-07-23`) |
-   | `martinpacesa/BindCraft` | issue `#351` (`2026-01-14`) |
-   | `Profluent-AI/E1` | issue `#7` (`2026-02-22`) |
-   | `ArcInstitute/evo2` | issue `#238` (`2026-11-24`) |
+   | `OpenFold3` | `OpenFold3-preview2` technical report |
+   | `dauparas/LigandMPNN` | issue `#59` |
+   | `martinpacesa/BindCraft` | issue `#351` |
+   | `Profluent-AI/E1` | issue `#7` |
+   | `ArcInstitute/evo2` | issue `#238` (opened `2026-11-24`) |
 
 3. **Static preflight and artifact diffing only (no GPU, kernel, chemistry, or biological validation):**
    - **No GPU memory or runtime checks:** FoldGuard does not import PyTorch, JAX, CUDA, or ROCm. It cannot predict OOM crashes on long complexes, catch driver/XLA/rocBLASLt bugs before execution, or fix upstream GPU inference non-determinism.

@@ -137,14 +137,14 @@ def detect_model(path: Path, data: Any) -> str:
     if any(k in data for k in ("starting_seq", "design_path", "binder_lengths", "bindcraft")):
         return "bindcraft"
     if "sequences" in data and isinstance(data["sequences"], list):
-        if suffix in {".yaml", ".yml"} or "properties" in data or "affinity_mw_correction" in data:
+        if suffix in {".yaml", ".yml"} or "properties" in data:
             return "boltz2"
         return "af3"
     if "cli_args" in data or "runtime" in data:
         cli_text = " ".join(str(x) for x in _cli_args_tokens(data)).lower()
         if "chai" in cli_text:
             return "chai"
-        if "boltz" in cli_text or "affinity_mw_correction" in cli_text:
+        if "boltz" in cli_text:
             return "boltz2"
         if "proteinmpnn" in cli_text or "ligandmpnn" in cli_text or "bias" in cli_text:
             return "ligandmpnn"
@@ -716,7 +716,7 @@ def _validate_boltz2(data: Any, input_path: Path, no_path_check: bool) -> list[F
 
     sequences = data.get("sequences")
     is_cli_manifest = sequences is None and any(
-        k in data for k in ("cli_args", "affinity", "predict_affinity", "affinity_mw_correction")
+        k in data for k in ("cli_args", "affinity", "predict_affinity")
     )
 
     if not is_cli_manifest:
@@ -863,28 +863,24 @@ def _validate_boltz2(data: Any, input_path: Path, no_path_check: bool) -> list[F
     if (
         data.get("affinity") is True
         or data.get("predict_affinity") is True
-        or any("affinity" in t and "mw_correction" not in t for t in cli_tokens)
+        or any(t in {"--affinity", "--predict_affinity"} or t.startswith("--affinity=") for t in cli_tokens)
     ):
         affinity_requested = True
 
     if affinity_requested:
-        mw_enabled = (
-            data.get("affinity_mw_correction") is True
-            or "--affinity_mw_correction" in cli_tokens
-            or "--affinity_mw_correction=true" in [t.lower() for t in cli_tokens]
-        )
-        if not mw_enabled:
-            findings.append(
-                make_finding(
-                    rule_id="FG-PRE-BOLTZ-002",
-                    model="boltz2",
-                    location="$.affinity_mw_correction",
-                    message=(
-                        "Boltz-2 affinity prediction requested without affinity_mw_correction enabled "
-                        "(CLI defaults to OFF, dropping CASP16 Pearson R from 0.65 to ~0.52)."
-                    ),
-                )
+        loc = "$.properties.affinity" if data.get("properties") is not None else "$.affinity"
+        findings.append(
+            make_finding(
+                rule_id="FG-PRE-BOLTZ-002",
+                model="boltz2",
+                location=loc,
+                message=(
+                    "Boltz-2 affinity prediction requested: community reproducibility of reported "
+                    "benchmarks is contested (R 0.65 reported vs ~0.52 reproduced across users in "
+                    "boltz#636; root cause unverified)."
+                ),
             )
+        )
 
     return findings
 
@@ -960,8 +956,8 @@ def _validate_chai(path: Path, data: Any) -> list[Finding]:
                     model="chai",
                     location="$.seed",
                     message=(
-                        "Chai manifest sets --seed / seed, but Chai-1 fp16 CUDA diffusion is "
-                        "non-deterministic (~0.65 A mean per-atom RMSD across identical runs)."
+                        "Chai manifest sets --seed / seed, but same-config Chai-1 repeats "
+                        "are non-deterministic (~0.65 A RMSD divergence across identical runs, chai-lab#426)."
                     ),
                 )
             )
@@ -1083,19 +1079,18 @@ def _validate_openfold3(data: Any) -> list[Finding]:
             )
         )
 
-    num_samples = data.get("num_diffusion_samples", data.get("num_samples"))
     conf_only = data.get("selection_strategy") == "confidence_only" or data.get(
         "use_confidence_ranking_only"
     ) is True
-    if is_preview2 and has_ligand and (conf_only or (isinstance(num_samples, int) and num_samples <= 1)):
+    if is_preview2 and has_ligand and conf_only:
         findings.append(
             make_finding(
                 rule_id="FG-PRE-OF3-002",
                 model="openfold3",
-                location="$.num_diffusion_samples",
+                location="$.selection_strategy",
                 message=(
-                    "OpenFold3-preview2 ligand run uses single-sample or confidence-only top-1 ranking "
-                    "(preview2 confidence ranking fails to reliably select top ligand poses)."
+                    "OpenFold3-preview2 ligand run relies on confidence-only top-1 ranking "
+                    "(preview2 confidence ranking fails to reliably select top generated ligand poses)."
                 ),
             )
         )
@@ -1115,8 +1110,9 @@ def _validate_bindcraft(data: Any) -> list[Finding]:
                 model="bindcraft",
                 location="$.seed",
                 message=(
-                    "BindCraft manifest specifies a saved seed for replay, but ColabDesign "
-                    "sequence-mutation utilities do not honor fixed seeds across trajectories."
+                    "BindCraft manifest specifies a saved seed for replay, which does not reproduce "
+                    "identical trajectories (unseeded ColabDesign sequence mutations: reporter's "
+                    "hypothesis, maintainer concurs, unconfirmed; BindCraft#351)."
                 ),
             )
         )
@@ -1164,7 +1160,7 @@ def _validate_ligandmpnn(data: Any) -> list[Finding]:
                 model="ligandmpnn",
                 location="$.bias_AA_per_residue",
                 message=(
-                    f"Per-residue amino-acid bias flag is silently ignored when running with "
+                    f"Per-residue amino-acid bias is not respected when running with "
                     f"model_type='{model_val}' (LigandMPNN#59)."
                 ),
             )

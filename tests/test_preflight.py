@@ -147,8 +147,39 @@ def test_boltz2_001_and_002(tmp_path: Path) -> None:
     assert "FG-PRE-BOLTZ-002" in rule_ids
     assert rep.status == "FAIL"
 
-    good = _write_yaml(
-        tmp_path / "boltz_good.yaml",
+    # Structure-only Boltz-2 YAML with msa: empty passes cleanly
+    good_struct = _write_yaml(
+        tmp_path / "boltz_good_struct.yaml",
+        {
+            "sequences": [
+                {"protein": {"id": "A", "sequence": "ACDEFGHIK", "msa": "empty"}},
+                {"ligand": {"id": "B", "smiles": "CCO"}},
+            ],
+        },
+    )
+    assert run_preflight(good_struct).status == "PASS"
+
+    # Valid Boltz-2 affinity YAML emits only the contested-reproducibility advisory WARN
+    good_aff = _write_yaml(
+        tmp_path / "boltz_good_affinity.yaml",
+        {
+            "sequences": [
+                {"protein": {"id": "A", "sequence": "ACDEFGHIK", "msa": "empty"}},
+                {"ligand": {"id": "B", "smiles": "CCO"}},
+            ],
+            "properties": [{"affinity": {"binder": "B"}}],
+        },
+    )
+    rep_aff = run_preflight(good_aff)
+    assert rep_aff.status == "WARN"
+    assert [f.rule_id for f in rep_aff.findings] == ["FG-PRE-BOLTZ-002"]
+    assert "contested" in rep_aff.findings[0].message.lower()
+
+
+def test_boltz2_002_warns_even_with_affinity_mw_correction_true(tmp_path: Path) -> None:
+    # Regression guard: FG-PRE-BOLTZ-002 must not suppress the warning when affinity_mw_correction is enabled
+    yaml_with_flag = _write_yaml(
+        tmp_path / "boltz_aff_with_flag.yaml",
         {
             "sequences": [
                 {"protein": {"id": "A", "sequence": "ACDEFGHIK", "msa": "empty"}},
@@ -158,7 +189,11 @@ def test_boltz2_001_and_002(tmp_path: Path) -> None:
             "affinity_mw_correction": True,
         },
     )
-    assert run_preflight(good).status == "PASS"
+    rep = run_preflight(yaml_with_flag)
+    assert rep.detected_mode == "boltz2"
+    assert rep.status == "WARN"
+    assert rep.summary["errors"] == 0
+    assert [f.rule_id for f in rep.findings] == ["FG-PRE-BOLTZ-002"]
 
 
 def test_af3_user_ccd_and_user_ccd_path_mutually_exclusive(tmp_path: Path) -> None:
@@ -232,7 +267,7 @@ def test_openfold3_001_and_002(tmp_path: Path) -> None:
         {
             "model_version": "openfold3-preview2",
             "backend": "amd_rocm_rocblaslt",
-            "num_diffusion_samples": 1,
+            "selection_strategy": "confidence_only",
             "queries": {
                 "q1": {
                     "chains": [
@@ -249,12 +284,13 @@ def test_openfold3_001_and_002(tmp_path: Path) -> None:
     assert "FG-PRE-OF3-001" in rids
     assert rids.count("FG-PRE-OF3-002") == 2
 
+    # Single-sample manifest without confidence_only or ROCm RNA must NOT warn
     good = _write_json(
         tmp_path / "of3_good.json",
         {
             "model_version": "openfold3-preview2",
             "backend": "cuda",
-            "num_diffusion_samples": 5,
+            "num_diffusion_samples": 1,
             "queries": {
                 "q1": {
                     "chains": [

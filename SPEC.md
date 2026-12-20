@@ -38,7 +38,6 @@ foldguard/
 ├── examples/                    # Ready-to-run demo fixtures (<1s total)
 │   ├── af3_valid.json           # Clean AF3 input (passes preflight, exit 0)
 │   ├── af3_broken.json          # Broken AF3 input (triggers FG-PRE-AF3-001/002/003, exit 1)
-│   ├── boltz2_affinity_trap.yaml# Boltz-2 YAML missing MW correction (triggers FG-PRE-BOLTZ-002)
 │   ├── ligandmpnn_trap.yaml     # ProteinMPNN + per-residue bias trap (triggers FG-PRE-MPNN-001)
 │   ├── run_a_af3_301.json       # AF3 3.0.1 PAE + metadata baseline
 │   ├── run_b_af3_304.json       # AF3 3.0.4 compressed PAE + version drift (triggers FG-DIFF-PAE-001 & META-001)

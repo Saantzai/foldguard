@@ -351,7 +351,7 @@ def test_pae_compression_and_meta_version_drift(tmp_path: Path) -> None:
 
 
 def test_rank_001_affinity_and_rank_002_pose_inversion(tmp_path: Path) -> None:
-    csv_a = tmp_path / "boltz_mw_on.csv"
+    csv_a = tmp_path / "boltz_run_a.csv"
     csv_a.write_text(
         "target_id,affinity_pred_value,ligand_rmsd\n"
         "t1,-9.5,0.9\n"
@@ -360,7 +360,7 @@ def test_rank_001_affinity_and_rank_002_pose_inversion(tmp_path: Path) -> None:
         "t4,-5.9,4.2\n",
         encoding="utf-8",
     )
-    csv_b = tmp_path / "boltz_mw_off.csv"
+    csv_b = tmp_path / "boltz_run_b.csv"
     csv_b.write_text(
         "target_id,affinity_pred_value,ligand_rmsd\n"
         "t1,-6.8,0.9\n"

@@ -98,17 +98,7 @@ def test_cli_preflight_synthetic_examples_exit_codes(capsys: pytest.CaptureFixtu
     assert "FG-PRE-AF3-002" in out
     assert "FG-PRE-AF3-003" in out
 
-    # 3. Boltz-2 affinity trap -> WARN (exit 0 default, exit 1 with --strict)
-    rc_warn = main(["preflight", str(SYNTHETIC / "boltz2_affinity_trap.yaml")])
-    out_warn = capsys.readouterr().out
-    assert rc_warn == 0
-    assert "FG-PRE-BOLTZ-002" in out_warn
-
-    rc_strict = main(["preflight", str(SYNTHETIC / "boltz2_affinity_trap.yaml"), "--strict"])
-    _ = capsys.readouterr()
-    assert rc_strict == 1
-
-    # 4. LigandMPNN trap -> ERROR (exit 1)
+    # 3. LigandMPNN trap -> ERROR (exit 1)
     rc_mpnn = main(["preflight", str(SYNTHETIC / "ligandmpnn_trap.yaml")])
     out_mpnn = capsys.readouterr().out
     assert rc_mpnn == 1

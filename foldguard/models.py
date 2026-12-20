@@ -100,7 +100,7 @@ RULE_REGISTRY: dict[str, RuleSpec] = {
         rule_id="FG-PRE-OF3-001",
         models="OpenFold3",
         category="hard_error",
-        verified_against="OpenFold3-preview2 technical report (2026-03-13)",
+        verified_against="OpenFold3-preview2 technical report",
         evidence_url="https://portal.openfold.io/reports/of3p2_technical_report.pdf",
         default_severity=Severity.ERROR,
         fix_hint=(
@@ -112,19 +112,19 @@ RULE_REGISTRY: dict[str, RuleSpec] = {
         rule_id="FG-PRE-MPNN-001",
         models="LigandMPNN / ProteinMPNN",
         category="hard_error",
-        verified_against="dauparas/LigandMPNN issue #59 (2025-07-23)",
+        verified_against="dauparas/LigandMPNN issue #59",
         evidence_url="https://github.com/dauparas/LigandMPNN/issues/59",
         default_severity=Severity.ERROR,
         fix_hint=(
-            "Switch to --model_type ligand_mpnn (or a patched build that honors per-residue biases) "
-            "or remove the silently ignored per-residue bias flag before launching inference."
+            "Switch to --model_type ligand_mpnn (or a patched build that respects per-residue biases) "
+            "or remove the per-residue bias flag (bias is not respected under ProteinMPNN weights)."
         ),
     ),
     "FG-PRE-EVO2-001": RuleSpec(
         rule_id="FG-PRE-EVO2-001",
         models="Evo2 (evo2_20b)",
         category="hard_error",
-        verified_against="ArcInstitute/evo2 issue #238 (2026-11-24)",
+        verified_against="ArcInstitute/evo2 issue #238 (opened 2026-11-24)",
         evidence_url="https://github.com/ArcInstitute/evo2/issues/238",
         default_severity=Severity.ERROR,
         fix_hint=(
@@ -136,11 +136,11 @@ RULE_REGISTRY: dict[str, RuleSpec] = {
         rule_id="FG-DIFF-COORD-001",
         models="AlphaFold 3, Chai-1/2 (general PDB/mmCIF)",
         category="hard_error",
-        verified_against="AF3 v3.0.4 (#772), chai-lab 0.6.1 (#426), RCSB 2PTN/1EJG/1B3A",
+        verified_against="AF3 v3.0.4 (#772, opened 2026-10-23), chai-lab (#426), RCSB 2PTN/1EJG/1B3A",
         evidence_url="https://github.com/google-deepmind/alphafold3/issues/772 ; https://github.com/chaidiscovery/chai-lab/issues/426",
         default_severity=Severity.ERROR,
         fix_hint=(
-            "Investigate XLA compilation cache drift (AF3) or fp16 CUDA diffusion nondeterminism (Chai); "
+            "Investigate XLA compilation cache drift (AF3) or Chai same-seed inference nondeterminism; "
             "confirm matched residue overlap or widen --tol explicitly if stochastic spread is accepted."
         ),
     ),
@@ -148,7 +148,7 @@ RULE_REGISTRY: dict[str, RuleSpec] = {
         rule_id="FG-DIFF-META-001",
         models="AlphaFold 3 (general run metadata)",
         category="hard_error",
-        verified_against="AF3 v3.0.1 vs v3.0.4 (#743, #772)",
+        verified_against="AF3 v3.0.1 vs v3.0.4 (#743; #772 opened 2026-10-23)",
         evidence_url="https://github.com/google-deepmind/alphafold3/issues/743 ; https://github.com/google-deepmind/alphafold3/issues/772",
         default_severity=Severity.ERROR,
         fix_hint=(
@@ -160,7 +160,7 @@ RULE_REGISTRY: dict[str, RuleSpec] = {
         rule_id="FG-DIFF-PAE-001",
         models="AlphaFold 3",
         category="hard_error",
-        verified_against="AF3 v3.0.1 vs v3.0.4 (#743, 2026-09-22)",
+        verified_against="AF3 v3.0.1 vs v3.0.4 (#743)",
         evidence_url="https://github.com/google-deepmind/alphafold3/issues/743",
         default_severity=Severity.ERROR,
         fix_hint=(
@@ -176,44 +176,44 @@ RULE_REGISTRY: dict[str, RuleSpec] = {
         evidence_url="https://github.com/jwohlwend/boltz/issues/636 ; https://portal.openfold.io/reports/of3p2_technical_report.pdf",
         default_severity=Severity.ERROR,
         fix_hint=(
-            "Check whether Boltz-2 --affinity_mw_correction changed between runs, "
-            "or whether ranking scores shifted after a model update."
+            "Audit flags, checkpoints, and environment versions between runs before comparing "
+            "Boltz-2 affinity or OpenFold3 confidence rankings."
         ),
     ),
     "FG-DIFF-EMB-001": RuleSpec(
         rule_id="FG-DIFF-EMB-001",
         models="Profluent E1",
         category="hard_error",
-        verified_against="Profluent-AI/E1 issue #7 (2026-02-22)",
+        verified_against="Profluent-AI/E1 issue #7",
         evidence_url="https://github.com/Profluent-AI/E1/issues/7",
         default_severity=Severity.ERROR,
         fix_hint=(
-            "Check for leaked hidden/KV/batch state across sequential loop iterations in E1 inference; "
-            "isolate per-sequence state or run clean single-sequence invocations."
+            "Observed E1 token embeddings can diverge between sequential loops and single-sequence runs "
+            "(Profluent-AI/E1#7); verify against clean single-sequence invocations before downstream use."
         ),
     ),
     "FG-DIFF-SEQ-001": RuleSpec(
         rule_id="FG-DIFF-SEQ-001",
         models="BindCraft",
         category="hard_error",
-        verified_against="martinpacesa/BindCraft issue #351 (2026-01-14)",
+        verified_against="martinpacesa/BindCraft issue #351",
         evidence_url="https://github.com/martinpacesa/BindCraft/issues/351",
         default_severity=Severity.ERROR,
         fix_hint=(
-            "Account for unseeded ColabDesign sequence mutations in BindCraft; treat replicates "
-            "as stochastic ensembles rather than deterministic seed replays."
+            "Saved BindCraft seeds do not guarantee identical replay (unseeded ColabDesign mutations: "
+            "reporter's hypothesis, maintainer concurs, unconfirmed; BindCraft#351); treat replicates as stochastic ensembles."
         ),
     ),
     "FG-DIFF-SANITY-001": RuleSpec(
         rule_id="FG-DIFF-SANITY-001",
         models="Evo2 (evo2_20b)",
         category="hard_error",
-        verified_against="ArcInstitute/evo2 issue #238 (2026-11-24)",
+        verified_against="ArcInstitute/evo2 issue #238 (opened 2026-11-24)",
         evidence_url="https://github.com/ArcInstitute/evo2/issues/238",
         default_severity=Severity.ERROR,
         fix_hint=(
             "Quarantine the checkpoint before production runs; confirm unpruned weights and reproduce "
-            "official sanity loss/accuracy targets (e.g., loss ~0.2167 / acc ~91.7% for evo2_20b)."
+            "official sanity loss/accuracy targets (e.g., loss 0.2167 / acc 91.67% expected in test_evo2.py)."
         ),
     ),
     # =========================================================================
@@ -223,7 +223,7 @@ RULE_REGISTRY: dict[str, RuleSpec] = {
         rule_id="FG-PRE-AF3-004",
         models="AlphaFold 3",
         category="advisory_warning",
-        verified_against="AF3 v3.0.4 (issue #772, 2026-10-23)",
+        verified_against="AF3 v3.0.4 (issue #772, opened 2026-10-23)",
         evidence_url="https://github.com/google-deepmind/alphafold3/issues/772",
         default_severity=Severity.WARN,
         fix_hint=(
@@ -235,23 +235,23 @@ RULE_REGISTRY: dict[str, RuleSpec] = {
         rule_id="FG-PRE-BOLTZ-002",
         models="Boltz-2",
         category="advisory_warning",
-        verified_against="jwohlwend/boltz @ b1ebfc46ecf5 (issue #636, 2026-01-09)",
+        verified_against="jwohlwend/boltz @ b1ebfc46ecf5 (issue #636)",
         evidence_url="https://github.com/jwohlwend/boltz/issues/636",
         default_severity=Severity.WARN,
         fix_hint=(
-            "Explicitly pass --affinity_mw_correction (or set affinity_mw_correction: true "
-            "in the run manifest) when benchmarking or reproducing Boltz-2 affinity predictions."
+            "Benchmark Boltz-2 affinity outputs on your own held-out set, log exact flags/checkpoints, "
+            "and track cross-run score drift with foldguard diff."
         ),
     ),
     "FG-PRE-CHAI-002": RuleSpec(
         rule_id="FG-PRE-CHAI-002",
         models="Chai-1 / Chai-2",
         category="advisory_warning",
-        verified_against="chaidiscovery/chai-lab 0.6.1 (issue #426, 2026-08-07)",
+        verified_against="chaidiscovery/chai-lab 0.6.1 (issue #426)",
         evidence_url="https://github.com/chaidiscovery/chai-lab/issues/426",
         default_severity=Severity.WARN,
         fix_hint=(
-            "Treat Chai --seed as non-deterministic (~0.65 A RMSD spread on fp16 CUDA diffusion); "
+            "Treat Chai --seed as non-deterministic (~0.65 A RMSD spread across same-config repeats); "
             "log run coordinates and verify cross-run spread with foldguard diff."
         ),
     ),
@@ -259,24 +259,24 @@ RULE_REGISTRY: dict[str, RuleSpec] = {
         rule_id="FG-PRE-OF3-002",
         models="OpenFold3 (preview2)",
         category="advisory_warning",
-        verified_against="OpenFold3-preview2 technical report (2026-03-13)",
+        verified_against="OpenFold3-preview2 technical report",
         evidence_url="https://portal.openfold.io/reports/of3p2_technical_report.pdf",
         default_severity=Severity.WARN,
         fix_hint=(
-            "Avoid unverified rocBLASLt RNA runs on preview2, generate multiple diffusion samples "
-            "for ligand complexes, and audit pose-vs-confidence ranking with foldguard diff."
+            "Avoid unverified rocBLASLt RNA runs on preview2, and do not rely solely on confidence-only "
+            "top-1 ligand pose ranking; audit pose-vs-confidence ranking with foldguard diff."
         ),
     ),
     "FG-PRE-BINDCRAFT-001": RuleSpec(
         rule_id="FG-PRE-BINDCRAFT-001",
         models="BindCraft",
         category="advisory_warning",
-        verified_against="martinpacesa/BindCraft issue #351 (2026-01-14)",
+        verified_against="martinpacesa/BindCraft issue #351",
         evidence_url="https://github.com/martinpacesa/BindCraft/issues/351",
         default_severity=Severity.WARN,
         fix_hint=(
-            "Do not assume exact trajectory replay from saved BindCraft seed alone; "
-            "archive emitted sequences/trajectories and compare runs with foldguard diff."
+            "Do not assume exact trajectory replay from saved BindCraft seed alone (unseeded ColabDesign "
+            "mutations: reporter's hypothesis, maintainer concurs, unconfirmed; BindCraft#351); archive sequences and compare with foldguard diff."
         ),
     ),
     "FG-DIFF-COORD-002": RuleSpec(
@@ -295,7 +295,7 @@ RULE_REGISTRY: dict[str, RuleSpec] = {
         rule_id="FG-DIFF-RANK-002",
         models="OpenFold3 (preview2)",
         category="advisory_warning",
-        verified_against="OpenFold3-preview2 technical report (2026-03-13)",
+        verified_against="OpenFold3-preview2 technical report",
         evidence_url="https://portal.openfold.io/reports/of3p2_technical_report.pdf",
         default_severity=Severity.WARN,
         fix_hint=(
