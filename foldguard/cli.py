@@ -1,4 +1,4 @@
-"""6-command CLI entry point (`preflight`, `diff`, `seal`, `verify`, `badge`, `campaign`)."""
+"""8-command CLI entry point (`preflight`, `diff`, `seal`, `verify`, `badge`, `campaign`, `attest`, `verify-bundle`)."""
 
 from __future__ import annotations
 
@@ -8,6 +8,13 @@ from pathlib import Path
 from typing import Sequence
 
 from foldguard import __version__
+from foldguard.attest import (
+    DEFAULT_GITHUB_OIDC_ISSUER,
+    render_attest_result,
+    render_bundle_verify,
+    run_attest,
+    verify_bundle,
+)
 from foldguard.badge import BADGE_FORMATS, run_badge
 from foldguard.campaign import (
     render_campaign_init,
@@ -301,6 +308,48 @@ def build_parser() -> argparse.ArgumentParser:
         help="Return exit code 2 (INCOMPLETE) if any planned run was sealed without --output.",
     )
 
+    # Command 7: attest (CI-only Sigstore keyless bundle generation; requires foldguard[attest])
+    p_att = sub.add_parser(
+        "attest",
+        help="Create a keyless Sigstore bundle in GitHub Actions CI for any file (requires foldguard[attest]).",
+    )
+    p_att.add_argument("target_file", type=Path, help="Path to receipt.json, campaign.json, or any file.")
+    p_att.add_argument(
+        "--bundle",
+        dest="bundle_file",
+        type=Path,
+        required=True,
+        help="Destination path for the written Sigstore bundle (.sigstore.json).",
+    )
+
+    # Command 8: verify-bundle (exact workflow identity only; requires foldguard[attest])
+    p_vb = sub.add_parser(
+        "verify-bundle",
+        help="Verify a Sigstore bundle against an exact OIDC workflow identity (requires foldguard[attest]).",
+    )
+    p_vb.add_argument("target_file", type=Path, help="Path to receipt.json, campaign.json, or any file.")
+    p_vb.add_argument(
+        "--bundle",
+        dest="bundle_file",
+        type=Path,
+        required=True,
+        help="Path to the Sigstore bundle JSON file.",
+    )
+    p_vb.add_argument(
+        "--cert-identity",
+        dest="cert_identity",
+        type=str,
+        required=True,
+        help="Exact expected OIDC certificate identity (no regex matching).",
+    )
+    p_vb.add_argument(
+        "--cert-oidc-issuer",
+        dest="cert_oidc_issuer",
+        type=str,
+        default=DEFAULT_GITHUB_OIDC_ISSUER,
+        help=f"Expected OIDC issuer URL (default: {DEFAULT_GITHUB_OIDC_ISSUER}).",
+    )
+
     return parser
 
 
@@ -415,6 +464,24 @@ def main(argv: Sequence[str] | None = None) -> int:
                 print(render_campaign_verify(result))
                 return result.exit_code
             raise FoldGuardUsageError(f"Unknown campaign command: {args.campaign_command}")
+
+        if args.command == "attest":
+            result = run_attest(
+                file_path=args.target_file,
+                bundle_path=args.bundle_file,
+            )
+            print(render_attest_result(result))
+            return 0
+
+        if args.command == "verify-bundle":
+            result = verify_bundle(
+                file_path=args.target_file,
+                bundle_path=args.bundle_file,
+                cert_identity=args.cert_identity,
+                cert_oidc_issuer=args.cert_oidc_issuer,
+            )
+            print(render_bundle_verify(result))
+            return result.exit_code
 
         raise FoldGuardUsageError(f"Unknown command: {args.command}")
 

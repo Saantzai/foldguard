@@ -1,0 +1,144 @@
+name: FoldGuard Keyless Attestation
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  id-token: write
+  contents: read
+
+jobs:
+  attest:
+    name: Keyless Sigstore Attest & Verify (ubuntu-latest)
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install FoldGuard with [attest] extra
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -e ".[attest]"
+
+      - name: Seal AF3 example receipt and initialize demo campaign
+        shell: python
+        run: |
+          import hashlib
+          import json
+          import subprocess
+          from pathlib import Path
+
+          out_dir = Path("attest-artifacts")
+          out_dir.mkdir(exist_ok=True)
+
+          af3_in = Path("examples/real/af3_kras_g12c_sotorasib.json")
+          sha = hashlib.sha256(af3_in.read_bytes()).hexdigest()
+
+          # 1. Seal standalone AF3 receipt (v1)
+          subprocess.run(
+              [
+                  "foldguard", "seal",
+                  "--input", str(af3_in),
+                  "--out", str(out_dir / "af3_receipt.json"),
+              ],
+              check=True,
+          )
+
+          # 2. Initialize a demo campaign plan and campaign.json
+          plan = {
+              "campaign_name": "ci_attest_demo",
+              "model": "af3",
+              "model_version": "3.0.4",
+              "weights_sha256": "0" * 64,
+              "planned_runs": [
+                  {"run_id": "run-01", "input_sha256": sha, "seed": 42}
+              ],
+          }
+          plan_path = out_dir / "plan.json"
+          plan_path.write_text(json.dumps(plan, indent=2) + "\n", encoding="utf-8")
+
+          subprocess.run(
+              [
+                  "foldguard", "campaign", "init",
+                  "--plan", str(plan_path),
+                  "--out", str(out_dir / "campaign.json"),
+              ],
+              check=True,
+          )
+
+          # 3. Seal campaign-bound v2 receipt and verify campaign completeness
+          receipts_dir = out_dir / "receipts"
+          receipts_dir.mkdir(exist_ok=True)
+          subprocess.run(
+              [
+                  "foldguard", "seal",
+                  "--input", str(af3_in),
+                  "--campaign", str(out_dir / "campaign.json"),
+                  "--run-id", "run-01",
+                  "--out", str(receipts_dir / "run-01.json"),
+              ],
+              check=True,
+          )
+          subprocess.run(
+              [
+                  "foldguard", "campaign", "verify",
+                  str(out_dir / "campaign.json"),
+                  "--receipts", str(receipts_dir),
+              ],
+              check=True,
+          )
+
+      - name: Attest receipt and campaign with Sigstore keyless OIDC
+        run: |
+          foldguard attest attest-artifacts/af3_receipt.json \
+            --bundle attest-artifacts/af3_receipt.json.sigstore.json
+          foldguard attest attest-artifacts/campaign.json \
+            --bundle attest-artifacts/campaign.json.sigstore.json
+
+      - name: Verify both bundles against exact workflow identity (must PASS)
+        env:
+          EXPECTED_IDENTITY: https://github.com/${{ github.repository }}/.github/workflows/attest.yml@${{ github.ref }}
+        run: |
+          echo "Verifying against exact identity: ${EXPECTED_IDENTITY}"
+          foldguard verify-bundle attest-artifacts/af3_receipt.json \
+            --bundle attest-artifacts/af3_receipt.json.sigstore.json \
+            --cert-identity "${EXPECTED_IDENTITY}" \
+            --cert-oidc-issuer https://token.actions.githubusercontent.com
+
+          foldguard verify-bundle attest-artifacts/campaign.json \
+            --bundle attest-artifacts/campaign.json.sigstore.json \
+            --cert-identity "${EXPECTED_IDENTITY}" \
+            --cert-oidc-issuer https://token.actions.githubusercontent.com
+
+      - name: Verify against a fork identity (must FAIL with exit 1)
+        env:
+          FORK_IDENTITY: https://github.com/untrusted-fork/foldguard/.github/workflows/attest.yml@${{ github.ref }}
+        run: |
+          set +e
+          foldguard verify-bundle attest-artifacts/af3_receipt.json \
+            --bundle attest-artifacts/af3_receipt.json.sigstore.json \
+            --cert-identity "${FORK_IDENTITY}" \
+            --cert-oidc-issuer https://token.actions.githubusercontent.com
+          rc=$?
+          set -e
+          echo "Fork identity verification exited with code: ${rc}"
+          if [ "${rc}" -ne 1 ]; then
+            echo "ERROR: Expected exit 1 for fork identity, got ${rc}" >&2
+            exit 1
+          fi
+
+      - name: Upload receipts, campaign, and Sigstore bundles
+        uses: actions/upload-artifact@v4
+        with:
+          name: foldguard-attested-bundles-${{ github.ref_name }}
+          path: attest-artifacts/
+          retention-days: 30

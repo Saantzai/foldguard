@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "foldguard"
-version = "0.2.0"
+version = "0.3.0"
 description = "CPU-only input preflight validator, numerical/version-regression diff harness, and hash-based run receipts for biomolecular folding and protein-design models."
 readme = "README.md"
 requires-python = ">=3.10"
@@ -17,6 +17,9 @@ dependencies = [
 [project.optional-dependencies]
 dev = [
     "pytest>=7.4",
+]
+attest = [
+    "sigstore>=4.0,<5",
 ]
 
 [project.scripts]

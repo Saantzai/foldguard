@@ -1,6 +1,6 @@
 # FoldGuard - Engineering Specification (`SPEC.md`)
 
-**FoldGuard** (`v0.2.0`) is an open-source, CPU-only Python 3.10+ CLI that catches biomolecular folding and protein-design input traps before GPU allocation (`foldguard preflight`), detects numerical, structural, PAE, embedding, sequence, and version-regression drift across runs (`foldguard diff`), and seals/verifies SHA-256 run receipts (`foldguard seal`, `foldguard verify`, `foldguard badge`).
+**FoldGuard** (`v0.3.0`) is an open-source, CPU-only Python 3.10+ CLI that catches biomolecular folding and protein-design input traps before GPU allocation (`foldguard preflight`), detects numerical, structural, PAE, embedding, sequence, and version-regression drift across runs (`foldguard diff`), seals/verifies SHA-256 run receipts (`foldguard seal`, `foldguard verify`, `foldguard badge`), enforces pre-registered campaign completeness (`foldguard campaign`), and optionally provides CI-only Sigstore keyless attestation (`foldguard attest`, `foldguard verify-bundle` via `foldguard[attest]`).
 
 Every rule maps 1-to-1 to primary-source evidence documented in [RULES.md](RULES.md).
 
@@ -11,24 +11,25 @@ Every rule maps 1-to-1 to primary-source evidence documented in [RULES.md](RULES
 | Dimension | Hard Constraint |
 | --- | --- |
 | **Target Environment** | Windows 11 (8 GB RAM, CPU-only), Linux, macOS |
-| **Python & Runtime Deps** | Python `>=3.10`; stdlib + `pyyaml`, `jsonschema` only (dev: `pytest`). Zero PyTorch, JAX, NumPy, RDKit, Docker, GPU drivers, or network calls. |
-| **Performance Budget** | Single CLI run `<1 s`; full `pytest` suite `<2 s`; peak memory `<200 MB` RAM. |
-| **Cross-Platform Safety** | All file paths use `pathlib.Path`; text I/O uses `encoding="utf-8"`; artifact hashing reads raw bytes (`"rb"`); all CLI output is pure ASCII (`cp1252`-safe); `.gitattributes` enforces `-text` on `examples/**` and `foldguard/schemas/**`. |
+| **Python & Runtime Deps** | Python `>=3.10`; core: stdlib + `pyyaml`, `jsonschema` only (dev: `pytest`; optional `[attest]` extra: `sigstore>=4.0,<5`). Zero PyTorch, JAX, NumPy, RDKit, Docker, or GPU drivers. Core install and core test suite make zero network calls. |
+| **Performance Budget** | Single CLI run `<1 s`; full core `pytest` suite `<2 s`; peak memory `<200 MB` RAM. |
+| **Cross-Platform Safety** | All file paths use `pathlib.Path`; text I/O uses `encoding="utf-8"`; artifact hashing reads raw bytes (`"rb"`); written JSON files use `write_bytes` with LF (`\n`) line endings; all CLI output is pure ASCII (`cp1252`-safe); `.gitattributes` enforces `-text` on `examples/**` and `foldguard/schemas/**`. |
 
 ---
 
-## 2. Repository Layout (`v0.2.0`)
+## 2. Repository Layout (`v0.3.0`)
 
 ```text
 foldguard/
 ├── .gitattributes                # Enforces -text on examples/** and schemas/** for byte-identical OS checkouts
-├── .github/workflows/ci.yml      # ubuntu-latest + windows-latest x Python 3.10/3.12 CI matrix
+├── .github/workflows/ci.yml      # Core ubuntu-latest + windows-latest x Python 3.10/3.12 CI matrix (no [attest])
+├── .github/workflows/attest.yml  # Tag (v*) & workflow_dispatch CI job testing live Sigstore keyless OIDC
 ├── RULES.md                      # Evidence-to-rule traceability (Hard Errors vs Advisory Warnings)
 ├── SPEC.md                       # This engineering specification
-├── pyproject.toml                # Package metadata (v0.2.0), deps, schema package-data, `foldguard` script
-├── README.md                     # Quickstart, captured demos, receipts, exit codes, honest limitations
+├── pyproject.toml                # Package metadata (v0.3.0), core deps, optional [attest], `foldguard` script
+├── README.md                     # Quickstart, captured demos, receipts, campaigns, trust layers, limitations
 ├── foldguard/
-│   ├── __init__.py               # Package version (`0.2.0`) & public API exports
+│   ├── __init__.py               # Package version (`0.3.0`) & public API exports
 │   ├── models.py                 # Finding, Severity, Report, DiffMetric & RULE_REGISTRY (22 rules)
 │   ├── parsers.py                # JSON, YAML, FASTA, CSV/TSV, PDB & mmCIF C-alpha parsers (altloc + icode safe)
 │   ├── math_utils.py             # Pure-Python Kabsch RMSD (4x4 Jacobi), quantiles, Pearson/Spearman, cosine
@@ -39,7 +40,8 @@ foldguard/
 │   ├── verify.py                 # `foldguard verify`: Draft 2020-12 schema (v1/v2), receipt_hash & artifact checker
 │   ├── badge.py                  # `foldguard badge`: offline shields.io static badge generator
 │   ├── campaign.py               # `foldguard campaign`: pre-registered campaign init & completeness verifier
-│   ├── cli.py                    # 6-command argparse CLI (`preflight`, `diff`, `seal`, `verify`, `badge`, `campaign`)
+│   ├── attest.py                 # `foldguard attest` / `verify-bundle`: optional Sigstore keyless CI trust layers
+│   ├── cli.py                    # 8-command argparse CLI
 │   └── schemas/
 │       ├── __init__.py           # Package marker for importlib.resources
 │       ├── receipt_v1.json       # Bundled Draft 2020-12 JSON Schema (`urn:foldguard:receipt:v1`)
@@ -55,7 +57,8 @@ foldguard/
     ├── test_diff.py              # Unit tests covering all FG-DIFF-* rules & structural edge cases
     ├── test_cli.py               # End-to-end CLI tests covering real/synthetic fixtures & cp1252 safety
     ├── test_seal_verify.py       # Receipt seal, verify (0/1/2/3/4), badge, canonicalisation & trust-limit tests
-    └── test_campaign.py          # Pre-registered campaign init, v2 sealing, and completeness/precedence tests
+    ├── test_campaign.py          # Pre-registered campaign init, v2 sealing, plan enforcement & completeness tests
+    └── test_attest.py            # Offline attest/verify-bundle unit tests (mocked Sigstore verifier, zero network)
 ```
 
 ---
@@ -301,3 +304,51 @@ When `--out <path>` is provided, writes the formatted report with `UTF-8` encodi
 - Catches dropped planned runs **only** if `campaign.json` was anchored (attested, Layer 1) **before** the runs. Without prior anchoring, a plan can be rewritten after the fact.
 - Does **not** stop a lab from registering a second campaign; however, anchored campaigns are public in Rekor under the workflow identity so a reviewer can search for every campaign that identity registered.
 - Does **not** detect runs done entirely outside `foldguard`, and does **not** prove biology, model accuracy, or how a structure was produced on an external GPU.
+
+---
+
+## 11. Keyless CI Attestation (Layers 1 + 2: Sigstore & Rekor)
+
+### 11.1 Optional Extra & Lazy Loading
+
+- Declared in `pyproject.toml` under `[project.optional-dependencies]` as `attest = ["sigstore>=4.0,<5"]`.
+- Core `foldguard` remains strictly `pyyaml` + `jsonschema` with zero network calls; `.github/workflows/ci.yml` never installs `[attest]`.
+- `foldguard/attest.py` imports `sigstore` lazily inside `_load_sigstore()`. If missing, `attest` and `verify-bundle` exit `2` with the exact hint `pip install "foldguard[attest]"`.
+
+### 11.2 `foldguard attest` (CI-Only Keyless Signing)
+
+```text
+foldguard attest <file> --bundle <file.sigstore.json>
+```
+
+- Signs the exact raw bytes (`read_bytes()`) of any file (`receipt.json` or `campaign.json`) using Sigstore 4.x (`ClientTrustConfig.production()` -> `SigningContext.from_trust_config(...)` -> `signer.sign_artifact(raw_bytes)`) with GitHub Actions' ambient OIDC token (`detect_credential()`, requires `permissions: id-token: write`).
+- Writes the Sigstore bundle JSON via `write_bytes` with a single trailing LF (`\n`).
+- **CI-only guard:** Outside GitHub Actions (`GITHUB_ACTIONS != "true"`), exits `2` with:
+  `"attest runs only in CI. Keyless signing from a personal machine publishes the signer's email permanently in the public Rekor log."`
+
+### 11.3 `foldguard verify-bundle` (Exact Identity Only)
+
+```text
+foldguard verify-bundle <file> --bundle <bundle> \
+  --cert-identity <exact> \
+  --cert-oidc-issuer https://token.actions.githubusercontent.com
+```
+
+- **Exact identity only:** Uses `sigstore.verify.policy.Identity(identity=..., issuer=...)`. No regex option is exposed because loose regexes accept signatures from forks.
+- **Git ref is part of the identity:** A run triggered by tag `v0.3.0` signs as `https://github.com/Saantzai/foldguard/.github/workflows/<workflow>.yml@refs/tags/v0.3.0`, not `@refs/heads/main`.
+- **Hardcode the expected identity:** Verifiers must hardcode the expected identity (`https://github.com/Saantzai/foldguard/.github/workflows/attest.yml@refs/tags/<tag>`). Never derive it from the environment of the artifact being verified: a fork running this workflow would verify against its own identity and pass.
+- **Internal hash pre-check:**
+  - If `<file>` is a JSON object with `receipt_version`, `verify_bundle` runs `verify_receipt(file_path)` first and fails (`exit 1`) on `INCOMPLETE` or `MISMATCH` (`receipt_hash` / schema failure).
+  - If `<file>` is a JSON object with `campaign_version`, `verify_bundle` runs `load_and_validate_campaign(file_path)` first and fails (`exit 1`) on invalid schema or mismatched `campaign_id`.
+- **Exit codes:** `0` (`BUNDLE_VERIFIED`), `1` (`BUNDLE_VERIFICATION_FAILED` on any integrity, identity, issuer, or bundle failure), `2` (missing `[attest]` extra or CLI usage error).
+
+### 11.4 Trust-Layer Summary & Boundaries
+
+**No layer proves the biology, scientific validity, or model accuracy.** Folding runs happen on external GPUs outside GitHub Actions; CI signing proves who sealed and signed a receipt/campaign and when, not how the structure was produced.
+
+| Layer | Mechanism | Stops | Does NOT Stop |
+| --- | --- | --- | --- |
+| **Layer 0: Hash Receipt** | SHA-256 `receipt_hash` (`seal` / `verify`) | Bit rot, accidental edits, silent preflight omissions | Deliberate forgery by anyone holding the files; GPU non-determinism; wrong biology |
+| **Layer 1: Sigstore Keyless Signing** | Fulcio ephemeral cert bound to exact GitHub Actions OIDC identity (`attest` / `verify-bundle`) | Forged receipts from forks, third parties, or post-signing edits | Compromised repo/workflow with push access; false self-declared metadata; dishonest GPU runs; wrong biology |
+| **Layer 2: Rekor Transparency Log** | Public append-only log entry & timestamp bundled by `attest` | Backdating a receipt or campaign manifest after results are known | Registering a second campaign later (visible in Rekor under workflow identity); wrong biology |
+| **Layer 3: Pre-Registered Campaigns** | Canonical `campaign_id` + `receipt_version: 2` + plan-settings enforcement (`campaign`) | Dropping failed planned runs (cherry-picking), swapping inputs/models/declared seeds, or extra runs—when `campaign.json` is attested before running | Rewriting an un-attested plan after the fact; out-of-band runs outside FoldGuard; wrong biology or model accuracy |

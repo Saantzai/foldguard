@@ -382,18 +382,42 @@ def test_badge_label_matches_verify_in_all_five_statuses_and_cp1252_safe(
         assert isinstance(parsed["warn"], int)
 
 
+def _lines_outside_attest_section(text: str) -> list[tuple[int, str]]:
+    """Return (lineno, line) pairs outside the `## ... Keyless CI Attestation ...` section."""
+    result: list[tuple[int, str]] = []
+    in_attest_section = False
+    for lineno, line in enumerate(text.splitlines(), start=1):
+        if line.startswith("## "):
+            in_attest_section = "Keyless CI Attestation" in line
+        if not in_attest_section:
+            result.append((lineno, line))
+    return result
+
+
 def test_no_forbidden_signing_words_in_code_or_docs() -> None:
+    """Enforce terminology boundary: signing words may appear ONLY in attest.py, attest doc sections, and test_attest.py."""
     forbidden = re.compile(r"\b(sign|signed|signing|signature)\b", re.IGNORECASE)
-    targets = [
+    allowed_code_files = {
+        (REPO_ROOT / "foldguard" / "attest.py").resolve(),
+    }
+    code_targets = [
         *sorted((REPO_ROOT / "foldguard").rglob("*.py")),
         *sorted((REPO_ROOT / "foldguard").rglob("*.json")),
-        REPO_ROOT / "README.md",
-        REPO_ROOT / "SPEC.md",
     ]
     hits: list[str] = []
-    for path in targets:
+    for path in code_targets:
+        if path.resolve() in allowed_code_files:
+            continue
         text = path.read_text(encoding="utf-8")
         for lineno, line in enumerate(text.splitlines(), start=1):
             if forbidden.search(line):
                 hits.append(f"{path.relative_to(REPO_ROOT)}:{lineno}: {line.strip()}")
-    assert hits == [], f"Forbidden words found: {hits}"
+
+    for doc_name in ("README.md", "SPEC.md"):
+        doc_path = REPO_ROOT / doc_name
+        text = doc_path.read_text(encoding="utf-8")
+        for lineno, line in _lines_outside_attest_section(text):
+            if forbidden.search(line):
+                hits.append(f"{doc_name}:{lineno}: {line.strip()}")
+
+    assert hits == [], f"Forbidden signing words found outside attest scope: {hits}"

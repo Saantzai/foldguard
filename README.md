@@ -204,6 +204,48 @@ FoldGuard Layer 3 makes dropped or cherry-picked runs detectable across a multi-
 
 ---
 
+## Keyless CI Attestation (Layers 1 + 2: Sigstore & Rekor)
+
+Install the optional extra only when attesting or verifying Sigstore bundles (the core `foldguard` install stays zero-crypto, zero-network):
+
+```bash
+pip install "foldguard[attest]"
+```
+
+### CI-Only Keyless Signing (`foldguard attest`)
+
+`foldguard attest <file> --bundle <file.sigstore.json>` signs the exact raw bytes of any file (`receipt.json` or `campaign.json`) using GitHub Actions' ambient OIDC token (`permissions: id-token: write`) and records an immutable timestamp in the public Rekor transparency log.
+
+- **CI-only safeguard:** Running `foldguard attest` outside GitHub Actions exits with code `2` (`"attest runs only in CI. Keyless signing from a personal machine publishes the signer's email permanently in the public Rekor log."`).
+- **What CI signing proves (and does not prove):** Folding runs execute on GPUs outside GitHub Actions. CI signing proves **which repository workflow** sealed and signed a receipt or campaign manifest and **when** (via Rekor), **not** how the structure was produced on the GPU.
+
+### Exact-Identity Bundle Verification (`foldguard verify-bundle`)
+
+```bash
+foldguard verify-bundle receipt.json \
+  --bundle receipt.json.sigstore.json \
+  --cert-identity "https://github.com/Saantzai/foldguard/.github/workflows/attest.yml@refs/tags/v0.3.0" \
+  --cert-oidc-issuer "https://token.actions.githubusercontent.com"
+```
+
+- **Exact identity only (no regex):** `verify-bundle` rejects wildcard/regex identity matching because loose patterns can accept signatures from untrusted forks.
+- **Identity includes the git ref:** A workflow triggered by tag `v0.3.0` signs as `https://github.com/Saantzai/foldguard/.github/workflows/<workflow>.yml@refs/tags/v0.3.0`, **not** `@refs/heads/main`.
+- **Hardcode the expected identity:** Verifiers must hardcode the expected identity (`https://github.com/Saantzai/foldguard/.github/workflows/attest.yml@refs/tags/<tag>`). Never derive it from the environment of the artifact being verified: a fork running this workflow would verify against its own identity and pass.
+- **Internal hash pre-check:** When `<file>` is a FoldGuard receipt (`receipt_version` 1 or 2), `verify-bundle` validates its schema and `receipt_hash` first; when `<file>` is `campaign.json`, it validates the schema and recomputes `campaign_id` first.
+
+### Trust Layers (v0.3.0): What Each Layer Stops and Does NOT Stop
+
+> **Important:** **No layer proves the biology, scientific validity, or model accuracy.** Folding runs occur on external GPUs; FoldGuard verifies artifact integrity, preflight compliance, workflow identity, timestamps, and campaign completeness—never that a predicted fold or affinity score is biologically right.
+
+| Layer | Mechanism | What It Stops | What It Does NOT Stop |
+| --- | --- | --- | --- |
+| **Layer 0: Hash Receipt** (`seal` / `verify`) | Offline SHA-256 manifest (`receipt_hash`) of raw bytes + preflight rules | Accidental corruption, bit rot, careless edits after sealing, silent preflight omissions | Deliberate forgery by anyone holding the files (they can edit and recompute `receipt_hash`); GPU non-determinism; wrong biology |
+| **Layer 1: Sigstore Keyless Signing** (`attest` / `verify-bundle`) | Short-lived Fulcio certificate bound to an exact GitHub Actions OIDC workflow identity (repo + workflow path + git ref) | Forged receipts from forks, third parties, or edited files not signed by the exact CI workflow | Compromised repo/workflow with push access; false self-declared `--run-meta`; dishonest external GPU execution; wrong biology |
+| **Layer 2: Rekor Transparency Log** (bundled with `attest`) | Append-only public transparency log timestamp & inclusion proof | Backdating a receipt or campaign manifest after results are already known | Registering a new campaign later (though every attested campaign is publicly searchable in Rekor under the workflow identity); wrong biology |
+| **Layer 3: Pre-Registered Campaigns** (`campaign init` / `campaign verify`) | Canonical `campaign_id` + `receipt_version: 2` binding + plan-settings enforcement | Silently dropping failed/unflattering planned runs (cherry-picking), swapping inputs/models/declared seeds, or sneaking in extra runs—**when `campaign.json` was attested before the runs** | Rewriting an un-attested plan after the fact; runs executed entirely outside FoldGuard; wrong biology or model accuracy |
+
+---
+
 ## CLI Reference & Exit Codes
 
 ```text
@@ -233,6 +275,12 @@ foldguard campaign init --plan <plan.json> --out <campaign.json>
 
 foldguard campaign verify <campaign.json> --receipts <dir>
   [--require-meta] [--require-outputs]
+
+foldguard attest <file> --bundle <file.sigstore.json>
+
+foldguard verify-bundle <file> --bundle <bundle>
+  --cert-identity <exact>
+  [--cert-oidc-issuer https://token.actions.githubusercontent.com]
 ```
 
 ### Exit Codes: `preflight`, `diff`, `seal`, `campaign init`
@@ -268,6 +316,16 @@ foldguard campaign verify <campaign.json> --receipts <dir>
 | `1` | `MISMATCH` | Any receipt fails `receipt_hash` or schema check, references another `campaign_id`, or disagrees with the plan on `input_sha256`, `model`, or declared `model_version` / `weights_sha256` / `seed` |
 | `2` | `INCOMPLETE` | Any planned run has no receipt (the cherry-picking signal), `campaign.json` / its plan / `--receipts` directory is malformed or missing, `--require-meta` finds `NOT_DECLARED` settings, or `--require-outputs` finds a run sealed without `--output` |
 | `3` | `EXTRA` | A receipt exists for a `run_id` not in the plan, two or more receipts share the same `run_id`, or an un-campaigned `v1` receipt is present in `--receipts` |
+
+### Exit Codes: `attest` and `verify-bundle`
+
+| Command | Exit Code | Meaning |
+| --- | :---: | --- |
+| `attest` | `0` | Bundle written (`write_bytes`, LF line endings) using GitHub Actions ambient OIDC |
+| `attest` | `2` | Run outside GitHub Actions CI, optional `sigstore` extra missing (`pip install "foldguard[attest]"`), missing OIDC token, or I/O error |
+| `verify-bundle` | `0` | Internal `receipt_hash`/`campaign_id` pre-check (if applicable) and Sigstore bundle verification passed for the exact `--cert-identity` and `--cert-oidc-issuer` |
+| `verify-bundle` | `1` | Any verification failure (tampered bytes, failed `receipt_hash`/`campaign_id`, wrong identity/fork/ref, wrong issuer, missing or invalid bundle) |
+| `verify-bundle` | `2` | Optional `sigstore` extra missing (`pip install "foldguard[attest]"`) or CLI usage error |
 
 ---
 
