@@ -17,10 +17,10 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Set up Python 3.12
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
 
@@ -137,8 +137,47 @@ jobs:
           fi
 
       - name: Upload receipts, campaign, and Sigstore bundles
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: foldguard-attested-bundles-${{ github.ref_name }}
           path: attest-artifacts/
           retention-days: 30
+
+  release:
+    name: Publish Attested Bundles to GitHub Release
+    needs: attest
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+
+    steps:
+      - name: Download attested bundles artifact
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: foldguard-attested-bundles-${{ github.ref_name }}
+          path: attest-artifacts
+
+      - name: Attach receipt, campaign, and Sigstore bundles to GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          ASSETS=(
+            "attest-artifacts/af3_receipt.json"
+            "attest-artifacts/af3_receipt.json.sigstore.json"
+            "attest-artifacts/campaign.json"
+            "attest-artifacts/campaign.json.sigstore.json"
+          )
+          for f in "${ASSETS[@]}"; do
+            test -f "${f}" || { echo "Missing release asset: ${f}" >&2; exit 1; }
+          done
+
+          if gh release view "${TAG}" --repo "${GITHUB_REPOSITORY}" >/dev/null 2>&1; then
+            gh release upload "${TAG}" "${ASSETS[@]}" --repo "${GITHUB_REPOSITORY}" --clobber
+          else
+            gh release create "${TAG}" "${ASSETS[@]}" \
+              --repo "${GITHUB_REPOSITORY}" \
+              --title "FoldGuard ${TAG}" \
+              --generate-notes
+          fi
